@@ -244,7 +244,25 @@ def _execute_plan_item(
     try:
         preview = prometheus.preview(item.promql, start, end, step)
         if preview.sample_count == 0:
-            return _failed(item, "Prometheus returned no samples for the planned query.", warnings=preview.warnings, job=job, job_repo=job_repo, error_type="query_returned_empty", started=started)
+            # Nothing to analyze is not an error: a service with no traffic of that kind in the
+            # window (a load generator has no requests of its own to answer). Failing it marked
+            # every run "partial".
+            detail = "Prometheus returned no samples for the planned query in this window."
+            job_repo.mark_skipped(job.id, reason_code="no_data", reason_detail=detail)
+            return AutonomousJobRunResult(
+                job_id=job.id,
+                metric_name=item.metric_name,
+                service=item.service,
+                namespace=item.namespace,
+                category=item.category,
+                concept=item.concept,
+                promql=item.promql,
+                status="skipped",
+                skip_reason_code="no_data",
+                skip_reason=detail,
+                duration_ms=_duration_ms(started),
+                warnings=preview.warnings,
+            )
         if preview.series_count != 1:
             return _failed(item, f"Planned query returned {preview.series_count} series; expected exactly one.", warnings=preview.warnings, job=job, job_repo=job_repo, error_type="invalid_query_plan", started=started)
 

@@ -295,7 +295,7 @@ class PrometheusQueryService:
                     )
                 metric_names = sorted({row.get("__name__") for row in direct_rows if row.get("__name__")})
                 metadata_by_name = self.metric_metadata(metric_names)
-                filtered_rows = self._sample_distinct_series(direct_rows, max_per_metric=max_series_per_metric, limit=effective_limit)
+                filtered_rows = self._sample_distinct_series(direct_rows, max_per_metric=max_series_per_metric, limit=effective_limit, service_label=service_label)
                 discovered = self._rows_to_discovered_metrics(
                     filtered_rows,
                     metadata_by_name=metadata_by_name,
@@ -338,6 +338,7 @@ class PrometheusQueryService:
             start=start,
             end=end,
             warnings=warnings,
+            service_label=service_label,
         )
 
         if not series_rows:
@@ -378,23 +379,42 @@ class PrometheusQueryService:
         )
 
     @classmethod
+    def _spread_by_service(cls, rows: list[dict[str, str]], quota: int, service_label: str) -> list[dict[str, str]]:
+        """Up to `quota` of one metric's series, one per service before a second of any. A metric
+        with many series per service (a histogram's buckets) would otherwise fill its few samples
+        with the first service in sort order, and the other services would never be analyzed."""
+        groups: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for row in sorted(rows, key=cls._series_sort_key):
+            groups[str(row.get(service_label, ""))].append(row)
+        ordered = [groups[key] for key in sorted(groups)]
+        picked: list[dict[str, str]] = []
+        depth = 0
+        while len(picked) < quota:
+            took = False
+            for group in ordered:
+                if depth < len(group):
+                    picked.append(group[depth])
+                    took = True
+                    if len(picked) >= quota:
+                        break
+            if not took:
+                break
+            depth += 1
+        return picked
+
+    @classmethod
     def _sample_distinct_series(
         cls,
         rows: list[dict[str, str]],
         max_per_metric: int = 10,
         limit: int = 5000,
+        service_label: str = "service",
     ) -> list[dict[str, str]]:
-        sorted_rows = sorted(rows, key=cls._series_sort_key)
-        by_metric: dict[str, list[dict[str, str]]] = defaultdict(list)
-
-        for row in sorted_rows:
-            name = row.get("__name__", "")
-            if not name:
-                continue
-            if len(by_metric[name]) >= max_per_metric:
-                continue
-            by_metric[name].append(row)
-
+        by_name: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for row in rows:
+            if row.get("__name__"):
+                by_name[str(row["__name__"])].append(row)
+        by_metric = {name: cls._spread_by_service(items, max_per_metric, service_label) for name, items in by_name.items()}
         return cls._round_robin_interleave(by_metric, limit=limit)
 
     @staticmethod
@@ -459,9 +479,10 @@ class PrometheusQueryService:
         start: datetime | None = None,
         end: datetime | None = None,
         warnings: list[str] | None = None,
+        service_label: str = "service",
     ) -> tuple[list[dict[str, str]], list[str], int | None]:
-        """Up to `quota` series per metric. The third value is how many series exist, or None when a
-        list was cut off by `limit` and the total isn't known."""
+        """Up to `quota` series per metric, spread across services. The third value is how many
+        series exist, or None when a list was cut off by `limit` and the total isn't known."""
         if not metric_names:
             return [], [], 0
         chunk_size = 80
@@ -471,11 +492,14 @@ class PrometheusQueryService:
         crowded: dict[str, int] = {}
 
         def keep(items: list[object]) -> None:
-            for item in sorted((item for item in items if isinstance(item, dict)), key=self._series_sort_key):
-                name = str(item.get("__name__", ""))
-                if not name or len(series_by_metric[name]) >= quota:
-                    continue
-                series_by_metric[name].append({str(key): str(value) for key, value in item.items()})
+            by_name: dict[str, list[dict[str, str]]] = defaultdict(list)
+            for item in items:
+                if isinstance(item, dict) and item.get("__name__"):
+                    by_name[str(item["__name__"])].append({str(key): str(value) for key, value in item.items()})
+            for name, rows in by_name.items():
+                room = quota - len(series_by_metric[name])
+                if room > 0:
+                    series_by_metric[name].extend(self._spread_by_service(rows, room, service_label))
 
         for offset in range(0, len(metric_names), chunk_size):
             chunk = metric_names[offset : offset + chunk_size]

@@ -319,6 +319,36 @@ def test_busy_error_rate_that_drops_to_exactly_zero_for_hours_is_reported_known_
     assert signal.evidence["stuck_value"] == 0.0
 
 
+def test_clean_error_rate_that_starts_failing_is_not_stuck_at_zero() -> None:
+    # Seen on a real shop: payments failed half the time once a fault was switched on. The share
+    # that failed sat at exactly 0 until then; calling that "stuck at 0% for 51 minutes" would put
+    # a false alarm next to the real one. The rise is the level-change analyzers' to report.
+    error_share = np.where(INDEX < 200, 0.0, np.clip(0.5 + np.random.default_rng(14).normal(0, 0.05, len(INDEX)), 0, 1))
+
+    assert _signals(_normalized(error_share, metric="error_rate")) == []
+
+
+def test_source_sending_zeros_from_the_start_then_recovering_is_not_reported_known_blind_spot() -> None:
+    # The same data as above can also be a source that was broken from the start of the window and
+    # then recovered. The data alone can't tell them apart. Accepted - see DataHealthAnalyzer's
+    # known blind spots; the recovery itself still shows as a level change.
+    counts = np.where(INDEX < 100, 0.0, np.random.default_rng(15).poisson(50, len(INDEX)).astype(float))
+
+    assert _signals(_normalized(counts, metric="tweets")) == []
+
+
+def test_zeros_after_earlier_movement_are_still_a_flatline() -> None:
+    # The exception covers zeros from the first reading only: a busy count that drops to 0 later
+    # in the window is still a stall.
+    counts = np.random.default_rng(16).poisson(50, len(INDEX)).astype(float)
+    counts[150:200] = 0.0
+
+    [signal] = _signals(_normalized(counts, metric="tweets"))
+
+    assert signal.signal_type == "flatline"
+    assert signal.evidence["stuck_value"] == 0.0
+
+
 def test_rate_that_only_jitters_around_a_constant_is_not_a_flatline() -> None:
     # rate() of a counter that ticks once per scrape: constant apart from float jitter, with
     # occasional stretches where the jitter happens to pause.

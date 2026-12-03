@@ -51,11 +51,13 @@ def normalize_timeseries(dataframe: pd.DataFrame, config: InputConfig) -> pd.Dat
     _apply_datadog_tags(working, config)
 
     working["timestamp"] = _parse_timestamps(working["timestamp"], config.provider)
-    working["value"] = _parse_values(working["value"])
+    working["value"] = _parse_values(working["value"], config)
+    working, missing_warning = _drop_missing_values(working)
     working, infinite_warning = _drop_infinite_values(working, config)
     validation_warnings = _validate_rules(working, config)
-    if infinite_warning:
-        validation_warnings.append(infinite_warning)
+    for warning in (missing_warning, infinite_warning):
+        if warning:
+            validation_warnings.append(warning)
 
     for column in config.optional_columns:
         if column not in working.columns:
@@ -296,13 +298,27 @@ def _drop_infinite_values(dataframe: pd.DataFrame, config: InputConfig) -> tuple
     return dataframe[~infinite], f"Dropped {int(infinite.sum())} infinite value(s); they can't be analyzed."
 
 
-def _parse_values(series: pd.Series) -> pd.Series:
+def _parse_values(series: pd.Series, config: InputConfig | None = None) -> pd.Series:
+    """A CSV upload is the user's own file, so a value that isn't a number is rejected with the
+    rows to fix. A live source can return NaN for a moment with no answer - a latency percentile
+    over a window with no requests is 0/0 - and those points are dropped by _drop_missing_values
+    instead of failing the whole series."""
     parsed = pd.to_numeric(series, errors="coerce")
     invalid = parsed.isna()
-    if invalid.any():
+    if invalid.any() and (config is None or (config.source_type or "csv").lower() == "csv"):
         bad_rows = [int(i) + 2 for i in parsed[invalid].index[:5].tolist()]
         raise ValueError(f"Invalid numeric values at CSV rows: {bad_rows}")
     return parsed
+
+
+def _drop_missing_values(dataframe: pd.DataFrame) -> tuple[pd.DataFrame, str | None]:
+    missing = dataframe["value"].isna()
+    if not missing.any():
+        return dataframe, None
+    return dataframe[~missing], (
+        f"Dropped {int(missing.sum())} reading(s) with no value (NaN), such as a latency percentile "
+        "over a window with no requests; those times count as missing data."
+    )
 
 
 def _parse_datadog_tag_string(value: object) -> dict[str, str]:

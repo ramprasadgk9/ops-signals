@@ -124,7 +124,162 @@ exact_metrics:
       group_by: [service]
     confidence: 1.0
 
+# Checked in order: the first pattern that matches a metric decides how it is read.
 patterns:
+  # --- OpenTelemetry metrics as Prometheus stores them (its OTLP receiver, or the Collector's
+  # Prometheus exporter). They mark failures with a label, not a metric name, and a duration
+  # histogram's _bucket, _count and _sum are three different things: how long requests take, how
+  # many there are, and a running total that means nothing alone.
+
+  # Span metrics (the Collector's spanmetrics connector): one family covers every service in any
+  # language. Server spans are the requests a service answers; client spans are calls it makes.
+  - pattern: "^traces_span_?metrics_calls_total$"
+    categories: [availability]
+    concepts: [error_rate]
+    metric_type: counter
+    query:
+      transformation: error_ratio
+      range: 5m
+      filter: 'span_kind="SPAN_KIND_SERVER"'
+      error_filter: 'status_code="STATUS_CODE_ERROR"'
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.95
+
+  - pattern: "^traces_span_?metrics_duration_(milliseconds|seconds)_bucket$"
+    categories: [performance]
+    concepts: [latency]
+    metric_type: histogram
+    query:
+      transformation: histogram_quantile
+      range: 5m
+      quantile: 0.95
+      filter: 'span_kind="SPAN_KIND_SERVER"'
+      aggregation: service_level
+      group_by: [service]
+    confidence: 0.90
+
+  - pattern: "^traces_span_?metrics_duration_(milliseconds|seconds)_count$"
+    categories: [performance]
+    concepts: [request_rate, throughput]
+    metric_type: counter
+    query:
+      transformation: rate
+      range: 5m
+      filter: 'span_kind="SPAN_KIND_SERVER"'
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.90
+
+  # HTTP and gRPC server metrics from OpenTelemetry SDKs.
+  - pattern: "^(http_server_request_duration_seconds|http_server_duration_milliseconds|rpc_server_duration_milliseconds)_bucket$"
+    categories: [performance]
+    concepts: [latency]
+    metric_type: histogram
+    query:
+      transformation: histogram_quantile
+      range: 5m
+      quantile: 0.95
+      aggregation: service_level
+      group_by: [service]
+    confidence: 0.92
+
+  - pattern: "^http_server_request_duration_seconds_count$"
+    categories: [availability]
+    concepts: [error_rate]
+    metric_type: counter
+    query:
+      transformation: error_ratio
+      range: 5m
+      error_filter: 'http_response_status_code=~"5.."'
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.90
+
+  - pattern: "^rpc_server_duration_milliseconds_count$"
+    categories: [availability]
+    concepts: [error_rate]
+    metric_type: counter
+    query:
+      transformation: error_ratio
+      range: 5m
+      filter: 'rpc_system="grpc"'
+      error_filter: 'rpc_grpc_status_code!="0"'
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.90
+
+  # Any other request duration histogram: the buckets give how long requests take, the count how
+  # many there are. (The broad rule further down would otherwise read all three parts as latency,
+  # and keep whichever has the fewest series: usually _count.)
+  - pattern: "^.*(request|server|client|rpc|http|call).*duration.*_bucket$"
+    categories: [performance]
+    concepts: [latency, processing_duration]
+    metric_type: histogram
+    query:
+      transformation: histogram_quantile
+      range: 5m
+      quantile: 0.95
+      aggregation: service_level
+      group_by: [service]
+    confidence: 0.86
+
+  # Below ".*requests_total$": a counter named for requests says it more plainly.
+  - pattern: "^.*(request|server|client|rpc|http|call).*duration.*_count$"
+    categories: [performance]
+    concepts: [request_rate, throughput]
+    metric_type: counter
+    query:
+      transformation: rate
+      range: 5m
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.78
+
+  # CPU and memory under OpenTelemetry names (docker_stats, hostmetrics, runtime instrumentation).
+  # Split-by-mode CPU counters (kernel, user, system) are parts of the total, not the total.
+  - pattern: "^container_cpu_utilization(_ratio)?$"
+    categories: [capacity, infrastructure]
+    concepts: [cpu, container]
+    metric_type: gauge
+    query:
+      transformation: raw
+      aggregation: avg
+      group_by: [service]
+    confidence: 0.90
+
+  - pattern: "^(?!.*(kernelmode|usermode|_system_|_user_)).*cpu_utilization(_ratio)?$"
+    categories: [capacity]
+    concepts: [cpu]
+    metric_type: gauge
+    query:
+      transformation: raw
+      aggregation: avg
+      group_by: [service]
+    confidence: 0.85
+
+  - pattern: "^(?!.*(kernelmode|usermode|_system_|_user_)).*cpu.*_(seconds|nanoseconds)_total$"
+    categories: [capacity]
+    concepts: [cpu]
+    metric_type: counter
+    query:
+      transformation: rate
+      range: 5m
+      aggregation: sum
+      group_by: [service]
+    confidence: 0.80
+
+  - pattern: "^(?!.*(limit|percent)).*memory.*(usage|used).*_bytes$"
+    categories: [capacity]
+    concepts: [memory]
+    metric_type: gauge
+    query:
+      transformation: raw
+      aggregation: avg
+      group_by: [service]
+    confidence: 0.80
+
+  # --- Classic names
   - pattern: ".*request.*duration.*"
     categories: [performance]
     concepts: [latency, processing_duration]

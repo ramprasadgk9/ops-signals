@@ -114,6 +114,22 @@ metrics:
   container_memory_working_set_bytes: {plain_name: Container memory, concept: memory, unit: bytes}
   node_filesystem_avail_bytes: {plain_name: Free disk space, concept: disk_free, unit: bytes}
   prometheus_notifications_errors_total: {plain_name: Alert-notification errors, concept: error_rate}
+  # OpenTelemetry metrics as Prometheus stores them. The scheduled analysis reads span calls and
+  # request-count histograms as the share of requests that failed (config/prometheus_metric_knowledge.yaml).
+  traces_span_metrics_calls_total: {plain_name: Share of requests that failed, concept: error_rate, unit: ratio}
+  traces_span_metrics_duration_milliseconds_bucket: {plain_name: Slow-request time (p95), concept: latency, unit: ms}
+  traces_span_metrics_duration_seconds_bucket: {plain_name: Slow-request time (p95), concept: latency, unit: s}
+  traces_span_metrics_duration_milliseconds_count: {plain_name: Requests answered, concept: request_rate, unit: per_second}
+  traces_span_metrics_duration_seconds_count: {plain_name: Requests answered, concept: request_rate, unit: per_second}
+  http_server_request_duration_seconds_bucket: {plain_name: Slow-request time (p95), concept: latency, unit: s}
+  http_server_request_duration_seconds_count: {plain_name: Share of requests that failed (server errors), concept: error_rate, unit: ratio}
+  http_server_duration_milliseconds_bucket: {plain_name: Slow-request time (p95), concept: latency, unit: ms}
+  rpc_server_duration_milliseconds_bucket: {plain_name: Slow-call time (p95), concept: latency, unit: ms}
+  rpc_server_duration_milliseconds_count: {plain_name: Share of calls that failed, concept: error_rate, unit: ratio}
+  container_cpu_utilization_ratio: {plain_name: Container CPU (share of the machine), concept: cpu, unit: ratio}
+  process_cpu_utilization_ratio: {plain_name: Process CPU (share of the machine), concept: cpu, unit: ratio}
+  container_memory_usage_total_bytes: {plain_name: Container memory, concept: memory, unit: bytes}
+  process_memory_usage_bytes: {plain_name: Process memory, concept: memory, unit: bytes}
   up: {plain_name: Service up, concept: health}
   probe_success: {plain_name: Health check, concept: health}
 

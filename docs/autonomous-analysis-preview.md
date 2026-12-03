@@ -50,6 +50,31 @@ Classification is layered:
 4. configured name patterns
 5. exclusions, required labels, and selected-category filtering
 
+### OpenTelemetry Metrics in Prometheus
+
+Yes, the scheduled analysis understands OpenTelemetry metrics stored in Prometheus, through its
+OTLP receiver or the Collector's Prometheus exporter. Set the analysis's **Service label** to
+`service_name`, the label Prometheus gives an OTLP metric's `service.name`. Each service then gets
+the same five signals a classic setup gets:
+
+| Signal | Read from | How |
+|---|---|---|
+| Share of requests that failed | `traces_span_metrics_calls_total` (spanmetrics connector), else `http_server_request_duration_seconds_count` or `rpc_server_duration_milliseconds_count` | Failed requests ÷ all requests, failures picked by `status_code="STATUS_CODE_ERROR"`, a 5xx `http_response_status_code`, or a non-zero `rpc_grpc_status_code` |
+| Slow-request time (p95) | `traces_span_metrics_duration_*_bucket`, `http_server_request_duration_seconds_bucket`, `rpc_server_duration_milliseconds_bucket` | 95th percentile of the buckets |
+| Requests answered | `traces_span_metrics_duration_*_count`, or any request duration histogram's `_count` | Rate per second |
+| CPU | `container_cpu_utilization_ratio` (docker_stats), `*_cpu_utilization_ratio`, `*cpu*_seconds_total` | As reported, or rate per second |
+| Memory | `container_memory_usage_total_bytes`, `*memory*_usage*_bytes`, `*memory*_used*_bytes` | As reported |
+
+Span metrics are read for server spans only (`span_kind="SPAN_KIND_SERVER"`): a service is
+measured by the requests it answers, not the calls it makes. A service that only makes calls, such
+as a load generator or a batch job, has no server spans, so those three jobs find no data for it
+and are skipped with the reason "no data".
+
+A duration histogram's three parts are read as three different things. `_bucket` is how long
+requests take, `_count` is how many there are, and `_sum` is a running total that means nothing
+alone, so it isn't analyzed. CPU counters split by mode (kernel, user, system) are parts of the
+total and aren't analyzed either; nor are memory limits.
+
 ## Scope Resolution
 
 `POST /api/autonomous/preview` discovers Prometheus metadata and resolves the selected scope into safe Prometheus label matchers.
@@ -92,7 +117,7 @@ Given an unscoped policy and `metadata_limit` (the discovery cap, default 5,000)
 1. **List metric names**: `GET /api/v1/label/__name__/values` returns every metric name, alphabetically sorted.
 2. **Size a fair quota up front, before fetching anything**: `quota = min(max_series_per_metric, metadata_limit // <number of metric names>)`. Sizing the quota first is what stops one high-cardinality, alphabetically-early metric (e.g. `apiserver_request_duration_seconds`) from consuming the whole cap before a `z`-prefixed metric is ever queried.
 3. **Fetch in chunks of 80 metric names** via `/api/v1/series?match[]=...&limit=<metadata_limit + 1>`, one request per chunk, chunks still walked in alphabetical order. If a chunk's list is cut off, each metric name the list didn't reach is fetched on its own with `limit=<quota>`.
-4. **Cap each metric name to its quota** as rows come back, after sorting deterministically by metric/service/namespace/env/labels.
+4. **Cap each metric name to its quota, spread across services** as rows come back: one series of each service (by the policy's service label) before a second of any, in a deterministic order. A histogram has many series per service (one per bucket and endpoint), so taking the first rows in sort order would fill a quota of a few series with the first service and leave the others unanalyzed.
 5. **Interleave round-robin, not metric-by-metric, for the final row order**: `metric1[0], metric2[0], metric3[0], ..., metric1[1], metric2[1], ...`. If the cap is ever reached mid-scan, it cuts the *last round* evenly across all metrics rather than dropping an entire alphabetical tail.
 
 Because the quota is sized as `metadata_limit // <metric name count>` before any fetching starts, `quota x <metric name count>` rarely exceeds `metadata_limit`, so in practice every chunk gets processed and `starved_metrics` (metric names with **zero** rows) comes back empty. A metric can still be *partially* sampled - capped at its own quota - without appearing in `starved_metrics`; that list only tracks total exclusion, not per-metric truncation.
@@ -110,6 +135,13 @@ Examples:
 - Gauge CPU: `avg by (service) (cpu_usage{service="payments"})`
 - Counter request rate: `sum by (service) (rate(http_requests_total{service="payments"}[5m]))`
 - Histogram latency: `histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket{service="payments"}[5m])))`
+- Share of requests that failed, from a status label: `(sum by (service_name) (rate(traces_span_metrics_calls_total{service_name="payment",span_kind="SPAN_KIND_SERVER",status_code="STATUS_CODE_ERROR"}[5m])) or sum by (service_name) (rate(traces_span_metrics_calls_total{service_name="payment",span_kind="SPAN_KIND_SERVER"}[5m])) * 0) / clamp_min(sum by (service_name) (rate(traces_span_metrics_calls_total{service_name="payment",span_kind="SPAN_KIND_SERVER"}[5m])), 1e-12)`. With no failures the failed side has no series at all; `or ... * 0` makes that a 0 instead of no data. A quiet spell with no requests also reads as 0, not as lost data: a drop in traffic is the "Requests answered" job's to report.
+
+A rule's `group_by: [service]` means the policy's service label (`service_name` for OpenTelemetry
+data), and `namespace` its namespace label. A job found on a series with no service label reads only
+series without one (`{service=""}`), not every service's series added together. A rule can also add
+label matchers to every series it reads (`filter`) and pick out failed requests (`error_filter`,
+with `transformation: error_ratio`); both must be plain label matchers like `name="value"`.
 
 The planner deduplicates lower-ranked metrics that represent the same service, category, and primary concept, then applies the max-metrics budget. Custom metrics (an explicit list or an include pattern) all share the concept `custom`, so they are told apart by metric name: every custom metric gets its own job per service.
 
@@ -223,6 +255,11 @@ the window: it was down or restarting, or the machine it runs on was asleep. Che
 `up` metric for gaps at the same times. When only a few metrics are not checked, look at those
 targets: they may be timing out, or the window may be too short for their collection interval.
 Runs saved before this count existed don't show it.
+
+A job whose query returns nothing at all in the window is **skipped** with the reason "no data",
+not counted as failed: a service with no traffic of that kind, such as a load generator that
+answers no requests of its own, has nothing to analyze. A reading with no value (a latency
+percentile over minutes with no requests) counts as a missing reading, not as an error.
 
 ## Non-Goals
 

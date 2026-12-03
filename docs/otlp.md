@@ -95,6 +95,10 @@ goes up, such as CPU time or bytes sent) are turned into per-second rates first,
 To see all of this on your own machine, `./scripts/otlp_sandbox.sh up` starts an empty copy next
 to your normal one, and `./scripts/otlp_sandbox.sh collector` sends it live data.
 
+Does your Collector write to Prometheus instead? The scheduled analysis reads OpenTelemetry metrics
+from Prometheus too, including the request-time histograms this endpoint can't take: set its
+Service label to `service_name` ([OpenTelemetry Metrics in Prometheus](autonomous-analysis-preview.md#opentelemetry-metrics-in-prometheus)).
+
 ## Limits
 
 OTLP metrics ingestion is single-instance only (no distributed queue), OTLP/HTTP only (no gRPC),
