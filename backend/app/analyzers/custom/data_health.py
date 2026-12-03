@@ -45,6 +45,11 @@ class DataHealthAnalyzer(Analyzer):
       - the other way round, a busy service's error rate that drops to exactly 0 for a long
         stretch, for the first time in the window, is reported as stuck at 0 even if errors
         really did stop. An error rate that touches 0 routinely is not affected.
+      - a series that sits at exactly 0 from its first reading and then starts moving is not
+        reported as stuck: that is a clean error rate that started failing, and the only "normal
+        movement" in the window comes after the zeros, so the zeros can't be called a stall. The
+        rise is reported as a level change. A source that sent zeros from the start of the window
+        because it was broken, then recovered, is missed by this check for the same reason.
 
     A series that went silent before the end of the window can't be seen in the data alone -
     normalization ends each series at its last point. Runs that know the requested window end
@@ -218,6 +223,9 @@ class DataHealthAnalyzer(Analyzer):
             if self._at_floor_or_ceiling(value, np.concatenate([values[:first], values[last + 1 :]]), points):
                 continue
             still_flat = last == len(present) - 1
+            if value == 0.0 and first == 0 and not still_flat:
+                # Zero until it started moving: a level change from zero, not a stall.
+                continue
             summary = (
                 f"{_series_label(ordered)} was stuck at {value:g} for {_duration_text(duration)} "
                 f"({points} identical points)"

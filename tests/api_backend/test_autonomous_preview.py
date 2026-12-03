@@ -494,6 +494,39 @@ def test_one_job_failure_keeps_success_and_marks_run_partial(monkeypatch) -> Non
     assert any(job["status"] == "failed" and job["error_type"] == "ValueError" for job in jobs)
 
 
+class FakeEmptyMemoryProvider(FakeMetadataProvider):
+    """Prometheus has no samples for the memory query in this window."""
+
+    def preview(self, query: str, start, end, step: str):
+        result = super().preview(query, start, end, step)
+        if "memory_usage" in query:
+            return result.model_copy(update={"series": [], "series_count": 0, "sample_count": 0})
+        return result
+
+
+def test_a_query_with_no_samples_is_skipped_not_failed(monkeypatch) -> None:
+    # A load generator answers no requests of its own: its "requests answered" query is empty. That
+    # is nothing to analyze, not an error, and it made every scheduled run read "partial".
+    monkeypatch.setattr(autonomous_execution, "MetricAnalysisExecutor", FakeMetricAnalysisExecutor)
+    app = create_app("sqlite+pysqlite:///:memory:")
+    app.dependency_overrides[get_prometheus_query_service] = lambda: FakeEmptyMemoryProvider([metric("cpu_usage", "checkout"), metric("memory_usage", "payments")])
+    with TestClient(app) as client:
+        payload = client.post(
+            "/api/autonomous/run-once",
+            json={
+                "scope": {"all_services": True, "all_namespaces": True},
+                "monitoring_categories": ["capacity"],
+                "execution": {"interval": "10m", "analysis_window": "24h", "max_metrics_per_run": 500, "max_parallel_jobs": 20},
+            },
+        ).json()
+        jobs = client.get(f"/api/autonomous/policy-runs/{payload['policy_run_id']}/jobs").json()
+
+    assert payload["status"] == "completed"
+    assert (payload["executed_jobs"], payload["skipped_jobs"], payload["failed_jobs"]) == (1, 1, 0)
+    [empty] = [job for job in jobs if job["metric_name"] == "memory_usage"]
+    assert empty["skip_reason_code"] == "no_data"
+
+
 def test_all_failed_jobs_mark_policy_run_failed(monkeypatch) -> None:
     monkeypatch.setattr(autonomous_execution, "MetricAnalysisExecutor", FakeMetricAnalysisExecutor)
     app = create_app("sqlite+pysqlite:///:memory:")

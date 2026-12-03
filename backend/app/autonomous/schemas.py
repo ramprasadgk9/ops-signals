@@ -240,7 +240,14 @@ class QueryStrategy(BaseModel):
     range: str | None = None
     quantile: float | None = None
     aggregation: str = "avg"
+    # "service" and "namespace" stand for the labels the analysis scope uses for them (an OTLP
+    # metric in Prometheus carries service_name, not service); any other name is a label as is.
     group_by: list[str] = Field(default_factory=lambda: ["service"])
+    # Label matchers added to every series the query reads, e.g. span_kind="SPAN_KIND_SERVER" so a
+    # service is measured by the requests it answers, not the calls it makes.
+    filter: str | None = None
+    # For transformation error_ratio: the matchers that pick out the failed requests.
+    error_filter: str | None = None
 
 
 class MetricClassification(BaseModel):

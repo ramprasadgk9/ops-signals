@@ -26,6 +26,10 @@ from backend.app.autonomous.schemas import (
 from backend.app.config import PrometheusConnectionConfig
 
 LABEL_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+# One label matcher as PromQL writes it: name, operator, double-quoted value.
+_MATCHER = r'[a-zA-Z_][a-zA-Z0-9_]*\s*(?:=~|!~|!=|=)\s*"(?:[^"\\]|\\.)*"'
+_MATCHER_RE = re.compile(_MATCHER)
+_MATCHER_LIST_RE = re.compile(rf"^\s*{_MATCHER}(?:\s*,\s*{_MATCHER})*\s*$")
 
 
 class MetricMetadataProvider(Protocol):
@@ -54,6 +58,16 @@ def validate_label_name(label: str | None, field_name: str = "label") -> str | N
     if not LABEL_NAME_RE.fullmatch(label):
         raise ValueError(f"{field_name} must be a valid Prometheus label name")
     return label
+
+
+def parse_label_matchers(text: str | None, field_name: str = "filter") -> list[str]:
+    """`a="x", b!~"y.*"` as a list of matchers. They are written into PromQL as they are, so
+    anything else (a function, a second selector, a stray brace) is refused."""
+    if not text or not text.strip():
+        return []
+    if not _MATCHER_LIST_RE.fullmatch(text):
+        raise ValueError(f"{field_name} must be Prometheus label matchers like name=\"value\", got {text!r}")
+    return [re.sub(r"\s*(=~|!~|!=|=)\s*", r"\1", matcher, count=1) for matcher in _MATCHER_RE.findall(text)]
 
 
 def escape_label_value(value: str) -> str:
@@ -413,7 +427,14 @@ class MetricClassificationService:
             quantile=query_data.get("quantile"),
             aggregation=str(query_data.get("aggregation", "avg")),
             group_by=list(query_data.get("group_by", ["service"]) or ["service"]),
+            filter=query_data.get("filter"),
+            error_filter=query_data.get("error_filter"),
         )
+        # A broken rule in the config file shows up at the first plan, not as a bad query later.
+        parse_label_matchers(query.filter, "filter")
+        parse_label_matchers(query.error_filter, "error_filter")
+        if query.transformation == "error_ratio" and not query.error_filter:
+            raise ValueError("a rule with transformation error_ratio needs an error_filter")
         metric_type = metric.metric_type or rule.get("metric_type") or rule.get("metric_type_hint")
         if metric_type == "gauge" and query.transformation == "rate":
             query.transformation = "raw"
@@ -460,10 +481,10 @@ class MetricQueryStrategyResolver:
     ) -> tuple[str, str, str, list[str]]:
         strategy = classification.suggested_query_strategy
         metric_name = self._logical_metric_name(metric.metric_name, strategy.transformation)
-        selector = self._selector(metric_name, self._item_scope_selector(metric, resolved_scope))
-        group_by = [label for label in strategy.group_by if validate_label_name(label)]
-        if not group_by:
-            group_by = ["service"]
+        filters = parse_label_matchers(strategy.filter, "filter")
+        item_scope = _merge_selector_matchers(self._item_scope_selector(metric, resolved_scope), filters)
+        selector = self._selector(metric_name, item_scope)
+        group_by = self._group_by_labels(strategy.group_by, resolved_scope)
         cluster_matchers = self._cluster_matchers(metric, resolved_scope)
         cluster_label = resolved_scope.label_mapping.get("cluster")
         if cluster_matchers and cluster_label and cluster_label not in group_by:
@@ -480,9 +501,19 @@ class MetricQueryStrategyResolver:
         window = strategy.range or "5m"
         if transformation == "histogram_quantile":
             quantile = strategy.quantile or 0.95
-            bucket_scope = _merge_selector_matchers(resolved_scope.selector, cluster_matchers) if cluster_matchers else resolved_scope.selector
-            bucket_selector = self._selector(self._bucket_metric_name(metric.metric_name), bucket_scope)
+            # The same series the other query shapes read: this service's, not every service's
+            # buckets added together.
+            bucket_selector = self._selector(self._bucket_metric_name(metric.metric_name), item_scope)
             promql = f"histogram_quantile({quantile}, sum by (le, {labels}) ({dedupe(f'rate({bucket_selector}[{window}])')}))"
+        elif transformation == "error_ratio":
+            # Failed requests / all requests. With no failures the failed side has no series at
+            # all, so `or ... * 0` turns that into 0 instead of no data. A quiet spell with no
+            # requests is also 0 (nothing failed), not a gap: a quiet service would otherwise read
+            # as "lost data", and a drop in traffic is the request-rate job's to report.
+            failed_selector = self._selector(metric_name, _merge_selector_matchers(item_scope, parse_label_matchers(strategy.error_filter, "error_filter")))
+            total = f"sum by ({labels}) ({dedupe(f'rate({selector}[{window}])')})"
+            failed = f"sum by ({labels}) ({dedupe(f'rate({failed_selector}[{window}])')})"
+            promql = f"({failed} or {total} * 0) / clamp_min({total}, 1e-12)"
         elif transformation == "rate":
             promql = f"{strategy.aggregation} by ({labels}) ({dedupe(f'rate({selector}[{window}])')})"
         elif transformation == "increase":
@@ -496,6 +527,18 @@ class MetricQueryStrategyResolver:
         return promql, transformation, aggregation, group_by
 
     @staticmethod
+    def _group_by_labels(group_by: list[str], resolved_scope: ResolvedAnalysisScope) -> list[str]:
+        """Rules say `service` and `namespace` for "the label this scope uses for them": grouping
+        by a label the data doesn't have would fold every series into one line."""
+        mapping = resolved_scope.label_mapping
+        labels: list[str] = []
+        for label in group_by or ["service"]:
+            actual = (mapping.get(label) or label) if label in {"service", "namespace"} else label
+            if validate_label_name(actual) and actual not in labels:
+                labels.append(actual)
+        return labels or [mapping.get("service") or "service"]
+
+    @staticmethod
     def _item_scope_selector(metric: DiscoveredMetric, resolved_scope: ResolvedAnalysisScope) -> str:
         labels = resolved_scope.label_mapping
         matchers: list[str] = []
@@ -504,6 +547,9 @@ class MetricQueryStrategyResolver:
         environment_label = labels.get("environment")
         if service_label and metric.service and metric.labels.get(service_label) == metric.service:
             matchers.append(f'{service_label}="{escape_label_value(metric.service)}"')
+        elif service_label and not metric.service and service_label not in metric.labels:
+            # Found on a series with no service: read only such series, not every service's added up.
+            matchers.append(f'{service_label}=""')
         if namespace_label and metric.namespace and metric.labels.get(namespace_label) == metric.namespace:
             matchers.append(f'{namespace_label}="{escape_label_value(metric.namespace)}"')
         if environment_label and metric.environment and metric.labels.get(environment_label) == metric.environment:
