@@ -1,0 +1,205 @@
+# A real app for Ops Signals to watch: the OpenTelemetry Demo, a small online shop run by the
+# OpenTelemetry community, with fake shoppers and switches that break it on purpose.
+#
+# Start it with ./scripts/real_app.sh up, not with docker compose directly: the script downloads
+# the shop's own compose file and settings at a pinned version (checked by checksum) into
+# examples/real-app/upstream/, then runs that file with this one on top.
+#
+# This file adds:
+# - Ops Signals itself (own Postgres and Qdrant, so the development data is never touched);
+# - a Prometheus that receives the shop's metrics from its OpenTelemetry Collector over OTLP;
+# - a one-shot setup that turns on a scheduled analysis every 5 minutes;
+# and changes the shop so that only the shop's web page is published, on this machine only.
+#
+# Paths below are relative to examples/real-app/upstream/ (the compose project directory), which
+# is why this folder's own files are ../ and the repository is ../../../.
+
+x-ops-signals-image: &ops-signals-image
+  image: ghcr.io/ramprasadgk9/ops-signals-backend:${OPS_SIGNALS_VERSION:-latest}
+  # Pulls the published image; if it can't, builds it from this repository instead.
+  pull_policy: missing
+  build:
+    context: ../../..
+    dockerfile: docker/backend.Dockerfile
+
+x-ops-signals-env: &ops-signals-env
+  OPS_SIGNALS_DATABASE_URL: postgresql+psycopg://ops_signals:ops_signals@signals-postgres:5432/ops_signals
+  OPS_SIGNALS_QDRANT_URL: http://signals-qdrant:6333
+
+services:
+  # --- the shop: publish nothing but the web page ----------------------------------------------
+  # Upstream publishes every service on a random port on all network interfaces. Nobody needs
+  # those here: the services talk to each other inside the compose network.
+  # The fault switches. Upstream's 75 MB with GOMEMLIMIT=60MiB leaves flagd garbage-collecting
+  # nonstop once a few services stream from it: it burned 8 CPU cores, stopped answering, and a
+  # switched-on fault never reached the services. The Kubernetes chart gives it 256 MB.
+  flagd:
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    environment:
+      - GOMEMLIMIT=200MiB
+  ad: {ports: !reset []}
+  cart: {ports: !reset []}
+  currency: {ports: !reset []}
+  email: {ports: !reset []}
+  frontend: {ports: !reset []}
+  image-provider: {ports: !reset []}
+  # Upstream's health check starts a new Node process, which loads OpenTelemetry, which first asks
+  # whether it runs in a cloud (Google, AWS, Azure...). On some networks that question hangs for
+  # about 20 s, past the check's 5 s limit: payment works but is marked unhealthy, and `up` stops
+  # with "dependency failed". Asking only about this machine answers in a second or two.
+  payment:
+    ports: !reset []
+    environment:
+      - OTEL_NODE_RESOURCE_DETECTORS=env,host,os,process,container
+  quote: {ports: !reset []}
+  recommendation: {ports: !reset []}
+  shipping: {ports: !reset []}
+  flagd-ui: {ports: !reset []}
+  telemetry-docs: {ports: !reset []}
+  astronomy-db: {ports: !reset []}
+  valkey-cart: {ports: !reset []}
+
+  # Upstream gives these two 20 MB; on Docker Desktop they hit it and restart every 20-30 seconds,
+  # so orders fail all the time and "usual" is already broken. The Kubernetes chart's 256 MB runs
+  # them without restarts.
+  checkout:
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+  product-catalog:
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # The shop, the fake-shopper control page (/loadgen/) and the fault switches (/feature/).
+  frontend-proxy:
+    ports: !override
+      - "127.0.0.1:${REAL_APP_SHOP_PORT:-8181}:${ENVOY_PORT}"
+
+  load-generator:
+    ports: !reset []
+    environment:
+      # Upstream also drives a real browser for 1 in 10 shoppers: about 1 GB of memory more, and
+      # nothing Ops Signals needs.
+      - LOCUST_BROWSER_TRAFFIC_ENABLED=false
+
+  # Upstream's collector sends to nowhere (debug only); examples/real-app/otelcol-config-extras.yml
+  # (set in real-app.env) adds Prometheus.
+  otel-collector:
+    ports: !reset []
+    depends_on:
+      prometheus:
+        condition: service_started
+
+  # --- where the metrics go ----------------------------------------------------------------------
+  prometheus:
+    image: ${PROMETHEUS_IMAGE}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${REAL_APP_RETENTION:-14d}
+      - --web.enable-otlp-receiver
+      - --web.enable-lifecycle
+    ports:
+      - "127.0.0.1:${REAL_APP_PROMETHEUS_PORT:-9190}:9090"
+    volumes:
+      - ../prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - real_app_prometheus:/prometheus
+    restart: unless-stopped
+
+  # --- Ops Signals -------------------------------------------------------------------------------
+  signals-postgres:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_DB: ops_signals
+      POSTGRES_USER: ops_signals
+      POSTGRES_PASSWORD: ops_signals
+    volumes:
+      - real_app_postgres:/var/lib/postgresql/data
+      - ../../../sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ops_signals -d ops_signals"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  signals-qdrant:
+    image: qdrant/qdrant:latest
+    volumes:
+      - real_app_qdrant:/qdrant/storage
+    healthcheck:
+      # The image has no curl/wget; bash's /dev/tcp is enough to know the port is open.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  signals-backend:
+    <<: *ops-signals-image
+    command: ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *ops-signals-env
+      OPS_SIGNALS_PROMETHEUS_URL: http://prometheus:9090
+      OPS_SIGNALS_UI_BASE_URL: http://localhost:${REAL_APP_UI_PORT:-8180}
+      # The embedding model is baked into the image; never reach out to HuggingFace.
+      HF_HUB_OFFLINE: "1"
+    networks:
+      default:
+        # docker/nginx.web.conf proxies /api/ to this name.
+        aliases: [ops-signals-backend]
+    depends_on:
+      signals-postgres:
+        condition: service_healthy
+      signals-qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      # First start embeds the bundled docs into Qdrant before the API answers.
+      start_period: 300s
+    restart: unless-stopped
+
+  signals-web:
+    # `up --from-source` builds only the backend: the web UI stays the published one unless
+    # OPS_SIGNALS_WEB_VERSION says otherwise.
+    image: ghcr.io/ramprasadgk9/ops-signals-web:${OPS_SIGNALS_WEB_VERSION:-${OPS_SIGNALS_VERSION:-latest}}
+    pull_policy: missing
+    build:
+      context: ../../..
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "127.0.0.1:${REAL_APP_UI_PORT:-8180}:8080"
+    depends_on:
+      signals-backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Turns on the scheduled analysis of the shop (every 5 minutes), then exits.
+  signals-setup:
+    <<: *ops-signals-image
+    command: ["python", "/real-app/setup.py"]
+    environment:
+      REAL_APP_BACKEND_URL: http://signals-backend:8000
+    volumes:
+      - ..:/real-app:ro
+    depends_on:
+      signals-backend:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  real_app_prometheus:
+  real_app_postgres:
+  real_app_qdrant:

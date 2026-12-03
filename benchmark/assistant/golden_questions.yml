@@ -75,6 +75,21 @@ questions:
       - {source: docs/demo.md, section: "Turn on AI"}
       - {source: README.md, section: "Try it in one command"}
 
+  - id: real-app-try
+    category: docs
+    question: Can I try Ops Signals on a real app instead of the scripted demo?
+    contains: ["real_app.sh up"]
+    expect:
+      - {source: docs/try-with-a-real-app.md}
+      - {source: README.md, section: "Choose How to Run It"}
+
+  - id: real-app-break
+    category: docs
+    question: How do I break the sample shop on purpose to see what Ops Signals finds?
+    contains: ["real_app.sh break"]
+    expect:
+      - {source: docs/try-with-a-real-app.md, section: "Break the Shop on Purpose"}
+
   - id: assistant-api-key
     category: docs
     question: Does Ask Ops Signals need an API key or cloud LLM?

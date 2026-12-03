@@ -1,0 +1,33 @@
+# Loaded last by the shop's OpenTelemetry Collector (its official place for your own exporters):
+# sends every metric to the Prometheus in examples/real-app/compose.yaml, where Ops Signals reads
+# them. Lists replace upstream's lists, so the metrics pipeline's processors are repeated in full.
+
+exporters:
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    tls:
+      insecure: true
+
+processors:
+  # Upstream reads the stats of every container on this machine, not only the shop's: your other
+  # containers would show up in Ops Signals as services of the shop. Keep the shop's containers
+  # only (their names are fixed in the shop's compose file).
+  filter/shop_containers:
+    error_mode: ignore
+    metrics:
+      metric:
+        - resource.attributes["container.name"] != nil and not IsMatch(resource.attributes["container.name"], "^(ad|astronomy-db|cart|checkout|currency|email|flagd|flagd-ui|frontend|frontend-proxy|image-provider|load-generator|otel-collector|payment|product-catalog|quote|recommendation|shipping|telemetry-docs|valkey-cart)$")
+  # Container stats carry no service name; use the container's name, so the ad service's CPU shows
+  # up under "ad" like its other metrics.
+  transform/service_name:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["service.name"], attributes["container.name"]) where attributes["service.name"] == nil and attributes["container.name"] != nil
+
+service:
+  pipelines:
+    metrics:
+      processors: [resource_detection, memory_limiter, filter/shop_containers, transform/service_name]
+      exporters: [otlp_http/prometheus]

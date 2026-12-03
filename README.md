@@ -285,6 +285,7 @@ What you can do, and where to find it in the app. The docs go deeper.
 | You want to | Use | Guide |
 | --- | --- | --- |
 | See it working in a few minutes | `docker compose -f docker-compose.demo.yml up` | [`docs/demo.md`](docs/demo.md) |
+| See it on a real app you can break on purpose | `./scripts/real_app.sh up` | [`docs/try-with-a-real-app.md`](docs/try-with-a-real-app.md) |
 | Try it on your laptop, with sample metrics or your own Prometheus | `./scripts/setup.sh`, then `./scripts/run_all.sh` | [below](#try-it-on-your-laptop) |
 | Run it for your team on one server | `docker compose -f docker-compose.packaged.yml up -d` | [`docs/deploy.md`](docs/deploy.md) |
 | Run it in Kubernetes | `helm upgrade --install ops-signals ./helm/ops-signals` | [`docs/deploy.md`](docs/deploy.md#kubernetes-helm) |

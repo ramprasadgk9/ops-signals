@@ -15,6 +15,9 @@ What the project is, and how to get it running.
 - [`demo.md`](demo.md) - one `docker compose up` that starts Ops Signals with four services already
   in trouble (an enriched alert, a fix that didn't stick, an unannounced deploy, an OTLP service
   with a case in progress). Start here to see it working before installing anything.
+- [`try-with-a-real-app.md`](try-with-a-real-app.md) - one command starts a real sample shop (the
+  OpenTelemetry Demo) with fake shoppers, sends its metrics to Ops Signals, and lets you break it on
+  purpose: failing payments, a CPU-hungry service, a memory leak, more traffic.
 - [`live-demo.md`](live-demo.md) - a live, menu-driven demo next to `run_all.sh`: rollouts, slow
   rises, spikes and staging deploys, with real alerts and pod breakdowns.
 - **[Quick Start](../README.md#quick-start)** (root `README.md`) - clone, setup script, run script,

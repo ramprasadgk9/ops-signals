@@ -95,3 +95,7 @@ docs/faq.md
 
 # The demo's model API settings (demo/ai-api.env.example)
 /demo/ai-api.env
+
+# examples/real-app: the shop files scripts/real_app.sh downloads, and its log of what it did.
+examples/real-app/upstream/
+examples/real-app/.state/

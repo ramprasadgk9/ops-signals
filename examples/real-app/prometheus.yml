@@ -1,0 +1,20 @@
+# Prometheus for examples/real-app: nothing to scrape, the shop's collector pushes its metrics in
+# over OTLP. Resource attributes listed here become labels, so Ops Signals can tell services apart
+# (service_name) and see which container a number came from (container_name).
+global:
+  scrape_interval: 60s
+
+otlp:
+  keep_identifying_resource_attributes: true
+  promote_resource_attributes:
+    - service.name
+    - service.namespace
+    - service.version
+    - service.instance.id
+    - container.name
+    - host.name
+    - postgresql.database.name
+
+storage:
+  tsdb:
+    out_of_order_time_window: 30m
