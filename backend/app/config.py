@@ -595,6 +595,10 @@ class SecurityConfig(BaseModel):
     """
 
     api_token: str | None = None
+    # Remote MCP over HTTP (POST /mcp, docs/mcp-server.md): mcp_token lets an agent use the read-only
+    # tools, mcp_write_token every tool. The API token also works, as a write token.
+    mcp_token: str | None = None
+    mcp_write_token: str | None = None
     enable_testing_api: bool = False
     allow_file_writes: bool = False
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
@@ -603,6 +607,8 @@ class SecurityConfig(BaseModel):
 def get_security_config() -> SecurityConfig:
     config = SecurityConfig(
         api_token=_env("OPS_SIGNALS_API_TOKEN"),
+        mcp_token=_env("OPS_SIGNALS_MCP_TOKEN"),
+        mcp_write_token=_env("OPS_SIGNALS_MCP_WRITE_TOKEN"),
         enable_testing_api=_parse_bool(_env("OPS_SIGNALS_ENABLE_TESTING_API"), False),
         allow_file_writes=_parse_bool(_env("OPS_SIGNALS_ALLOW_FILE_WRITES"), False),
     )

@@ -1,6 +1,7 @@
 import { Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/queries';
+import { AgentsCard } from '../components/AgentsCard';
 import { AiProviderCard } from '../components/AiProviderCard';
 import { FeatureAvailabilityPanel } from '../components/FeatureAvailabilityPanel';
 import { IntegrationTiles, OneOffAnalysisLine, SourceStatusStrip } from '../components/GetDataInPanel';
@@ -45,6 +46,8 @@ export function IntegrationsPage() {
       <SlackDeliveryCard />
 
       <AiProviderCard />
+
+      <AgentsCard />
 
       <OneOffAnalysisLine />
     </Stack>

@@ -36,6 +36,8 @@ _VIEWER_WRITES = [re.compile(pattern) for pattern in (
     r"^/api/assistant/feedback(/\d+)?$",
     r"^/api/memory/chat$",
     r"^/api/mcp/(assistant/chat|memory/chat|questions/answer|metric-analyzer-recommendations/evaluate)$",
+    # Remote MCP: one address for every tool; it limits a Viewer to the read-only tools itself.
+    r"^/mcp$",
     r"^/api/prometheus/(preview|test-connection)$",
     r"^/api/cases/\d+/(rca|resolution|writeup)/suggest$",
     r"^/api/findings/\d+/suggested-fixes/runbook-draft$",
@@ -56,6 +58,7 @@ _ADMIN_WRITES = [re.compile(pattern) for pattern in (
     r"^/api/integrations/alertmanager/test$",
     r"^/api/ai/test$",
     r"^/api/metric-usage/run$",
+    r"^/api/agents/",
 )]
 
 # Set-up details (addresses, which secrets are set, how to fix) and unreleased analyzer work: Admins
@@ -66,6 +69,7 @@ _ADMIN_READS = [re.compile(pattern) for pattern in (
     r"^/api/admin/",
     r"^/api/analyzer-labs/",
     r"^/api/case-imports",
+    r"^/api/agents/",
 )]
 
 # Why a Viewer can't, in the words the plugin shows next to a locked button.

@@ -69,7 +69,7 @@ unreachable still counts as connected, so the menu doesn't reshuffle when a back
 |---|---|---|
 | **Web UI** | The primary surface: findings, cases, operational memory, integrations, experiments. | Self-hosted React app, talks to the backend's `/api`. |
 | **Grafana plugin** | Run analysis and see findings without leaving Grafana. | Grafana queries its existing Prometheus datasource, then sends samples to `POST /api/ingestion/prometheus-run` on the Ops Signals backend. See [`grafana-plugin-architecture.md`](grafana-plugin-architecture.md). |
-| **MCP server** | Lets an AI assistant or IDE read (and, in write mode, update) findings, cases and analysis runs directly. | Runs over stdio, not a network port: `python -m intelligence.cli mcp` (read-only) or `mcp-write`. See [`mcp-server.md`](mcp-server.md). |
+| **MCP server** | Lets an AI assistant or IDE read (and, in write mode, update) findings, cases and analysis runs directly. | Over stdio on the same machine (`python -m intelligence.cli mcp`, or `mcp-write`), or over HTTP at the backend's `/mcp` with a bearer token for agents elsewhere. See [`mcp-server.md`](mcp-server.md). |
 
 ## Which Prometheus and Grafana API calls does Ops Signals make?
 

@@ -126,3 +126,14 @@ def test_the_web_ui_nginx_drops_grafana_identity_headers() -> None:
     config = (Path(__file__).resolve().parents[2] / "docker" / "nginx.web.conf").read_text()
     assert 'proxy_set_header X-Grafana-Context "";' in config
     assert 'proxy_set_header X-Grafana-Id "";' in config
+
+
+def test_the_web_ui_nginx_passes_mcp_on_without_adding_a_token() -> None:
+    # Agents use the web UI's address for /mcp too, with their own token (docs/mcp-server.md).
+    config = (Path(__file__).resolve().parents[2] / "docker" / "nginx.web.conf").read_text()
+    block = config[config.index("location = /mcp {"):]
+    block = block[: block.index("\n  }") + 4]
+    assert "rewrite ^ /mcp break;" in block
+    assert "proxy_pass ${OPS_SIGNALS_BACKEND_URL};" in block
+    assert "Authorization" not in block
+    assert 'proxy_set_header X-Grafana-Context "";' in block

@@ -46,6 +46,10 @@ After that, every request needs `Authorization: Bearer <token>`, except:
   Each one checks its own token (`OPS_SIGNALS_ALERT_RECEIVER_TOKEN` or `OPS_SIGNALS_EVENTS_TOKEN`)
   if you set one. Otherwise it uses the API token, so setting only `OPS_SIGNALS_API_TOKEN` never
   leaves a receiver open. See [alert-enrichment.md](alert-enrichment.md).
+- Remote MCP: `/mcp`. It checks its own tokens (`OPS_SIGNALS_MCP_TOKEN` for the read-only tools,
+  `OPS_SIGNALS_MCP_WRITE_TOKEN` or the API token for every tool), and its write tools always need
+  one. The same tokens also open the tool routes under `/api/mcp/`: the read-only token their `GET`
+  routes, the write token all of them. See [mcp-server.md](mcp-server.md#connect-a-remote-agent-over-http).
 - External ticketing webhooks: `POST /api/integrations/ticketing/{provider}/webhook`.
   External SaaS providers (e.g. Jira Cloud) cannot provide internal Ops Signals Bearer tokens.
   Instead, incoming webhook requests are authenticated cryptographically via HMAC-SHA256 signature

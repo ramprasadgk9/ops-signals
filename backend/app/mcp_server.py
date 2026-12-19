@@ -42,16 +42,37 @@ _memory_services: dict[str, Any] = {
 }
 
 
+# True inside the running backend (remote MCP over HTTP): the tools then use the backend's own
+# database engine and memory services, and never start their own.
+_bound_to_backend = False
+
+
+def bind_backend_runtime() -> None:
+    """Uses the backend's database engine (already set up by create_app) and the memory services it
+    published (backend/app/main.py _publish_memory_services). Without this, the first tool call would
+    connect to the database and Qdrant named in config.yaml, whatever the backend itself uses."""
+    global _memory_config, _bound_to_backend
+    from backend.app.api import assistant as assistant_module
+    from backend.app.api import memory as memory_module
+
+    _bound_to_backend = True
+    _memory_config = memory_module._services["config"]
+    for key in ("vector_store", "embedder", "indexer", "similarity_service"):
+        _memory_services[key] = memory_module._services[key]
+    _memory_services["assistant"] = assistant_module._services["assistant"]
+    _memory_services["knowledge_bootstrap"] = assistant_module._services["knowledge_bootstrap"]
+
+
 def _ensure_runtime() -> None:
     global _memory_config
-    if _memory_config is not None:
+    if _bound_to_backend or _memory_config is not None:
         return
     init_engine()
     _memory_config = load_memory_config()
 
 
 def _ensure_memory_services() -> None:
-    if _memory_services["assistant"] is not None or not _memory_config or not _memory_config.enabled:
+    if _bound_to_backend or _memory_services["assistant"] is not None or not _memory_config or not _memory_config.enabled:
         return
     (
         _memory_services["vector_store"],

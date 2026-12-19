@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.cases import _to_case_out
 from backend.app.api.errors import memory_error, memory_not_ready
+from backend.app.api.memory import get_memory_config, get_memory_indexer
 from backend.app.api.findings import _to_finding_out
+from backend.app.config import MemoryConfig
+from backend.app.identity import Actor, current_actor
+from backend.app.memory.indexer import CaseMemoryIndexer
 from backend.app.assistant.schemas import AssistantChatRequest
 from backend.app.metric_analyzer_recommendations.api import _analyzer_config
 from backend.app.metric_analyzer_recommendations.schemas import (
@@ -678,11 +682,19 @@ def assistant_chat(payload: AssistantChatRequest, db: Session = Depends(get_db))
     return assistant.chat(payload, db)
 
 
+# The case routes pass on what FastAPI injects into the endpoints they call: called directly, those get
+# their Depends(...) defaults, and reading config.enabled on one failed (500).
 @router.post("/cases/findings/{finding_id}/create")
-def create_case_from_finding(finding_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_case_from_finding(
+    finding_id: int,
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+    actor: Actor | None = Depends(current_actor),
+) -> Any:
     from backend.app.api.cases import create_case_from_finding as create_case
 
-    return create_case(finding_id, db)
+    return create_case(finding_id, db, indexer=indexer, config=config, actor=actor)
 
 
 @router.post("/cases/{case_id}/memory/index")
@@ -710,19 +722,32 @@ def update_investigation(case_id: int, payload: dict[str, Any], db: Session = De
 
 
 @router.patch("/cases/{case_id}/rca")
-def update_rca(case_id: int, payload: dict[str, Any], db: Session = Depends(get_db)) -> Any:
+def update_rca(
+    case_id: int,
+    payload: dict[str, Any],
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+) -> Any:
     from backend.app.api.cases import update_root_cause_analysis as update_case_rca
     from backend.app.models.api_schema import RCAUpdateRequest
 
-    return update_case_rca(case_id, RCAUpdateRequest(**payload), db)
+    return update_case_rca(case_id, RCAUpdateRequest(**payload), db, indexer=indexer, config=config)
 
 
 @router.patch("/cases/{case_id}/resolution")
-def update_resolution(case_id: int, payload: dict[str, Any], db: Session = Depends(get_db)) -> Any:
+def update_resolution(
+    case_id: int,
+    payload: dict[str, Any],
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+    actor: Actor | None = Depends(current_actor),
+) -> Any:
     from backend.app.api.cases import update_resolution as update_case_resolution
     from backend.app.models.api_schema import ResolutionUpdateRequest
 
-    return update_case_resolution(case_id, ResolutionUpdateRequest(**payload), db)
+    return update_case_resolution(case_id, ResolutionUpdateRequest(**payload), db, indexer=indexer, config=config, actor=actor)
 
 
 @router.post("/metric-analyzer-recommendations/evaluate")

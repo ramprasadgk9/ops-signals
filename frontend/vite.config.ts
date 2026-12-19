@@ -31,6 +31,12 @@ export default defineConfig({
         changeOrigin: true,
         ...(devProxyToken ? { headers: { Authorization: `Bearer ${devProxyToken}` } } : {}),
       },
+      // Remote MCP for agents, at the web UI's address as in the web image's nginx: the agent's own
+      // token passes through, none is added.
+      '/mcp': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
     },
   },
   test: {

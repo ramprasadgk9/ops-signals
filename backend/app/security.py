@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -35,6 +37,10 @@ SIGN_IN_ROUTES = frozenset(
     }
 )
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+MCP_PATH = "/mcp"
+MCP_REST_PREFIX = "/api/mcp/"
+_READ_ONLY_METHODS = {"GET", "HEAD"}
+MCP_READ_ONLY_REFUSAL = "This token opens only the read-only tools: the GET routes under /api/mcp/. Use an MCP write token."
 
 
 def is_public_route(method: str, path: str) -> bool:
@@ -42,6 +48,9 @@ def is_public_route(method: str, path: str) -> bool:
     if (method, normalized) in PUBLIC_ROUTES:
         return True
     if method == "POST" and normalized.startswith("/api/integrations/ticketing/") and normalized.endswith("/webhook"):
+        return True
+    # Remote MCP checks its own tokens (backend/app/api/mcp_http.py), the API token among them.
+    if normalized == MCP_PATH:
         return True
     return False
 
@@ -64,7 +73,42 @@ def require_api_token(
         if secret and not oidc.setup_problem(auth, config.api_token) and oidc.read_session(request.cookies.get(oidc.SESSION_COOKIE), secret):
             require_same_site(request, auth.public_url, config.cors_origins)
             return
+    # An agent's MCP token also opens the tool routes under /api/mcp/: the read token their GET routes
+    # (the read-only tools), the write token all of them. Nothing else in the API.
+    if request.url.path.startswith(MCP_REST_PREFIX):
+        access = mcp_token_access(authorization, config)
+        if access == "write" or (access == "read" and request.method in _READ_ONLY_METHODS):
+            return
+        if access == "read":
+            raise HTTPException(status_code=403, detail=MCP_READ_ONLY_REFUSAL)
     check_bearer_token(authorization, config.api_token)
+
+
+McpAccess = Literal["read", "write"]
+
+
+def _bearer(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    scheme, _, value = authorization.strip().partition(" ")
+    return (value.strip() or None) if scheme.lower() == "bearer" else None
+
+
+def _matches(sent: str, expected: str | None) -> bool:
+    return bool(expected) and hmac.compare_digest(sent.encode(), expected.encode())
+
+
+def mcp_token_access(authorization: str | None, config: SecurityConfig) -> McpAccess | None:
+    """What an agent's bearer token allows: "write" for the MCP write token or the API token, "read"
+    for the MCP read token, None for no token or another one."""
+    sent = _bearer(authorization)
+    if not sent:
+        return None
+    if _matches(sent, config.mcp_write_token) or _matches(sent, config.api_token):
+        return "write"
+    if _matches(sent, config.mcp_token):
+        return "read"
+    return None
 
 
 def site_origins(request: Request, public_url: str | None) -> set[str]:

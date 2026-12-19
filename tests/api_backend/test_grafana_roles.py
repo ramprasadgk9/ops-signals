@@ -31,6 +31,7 @@ ANONYMOUS_VIEWER = {"X-Grafana-Context": json.dumps({"UserID": 0, "Login": "", "
         ("GET", "/api/autonomous/policies", None),
         ("POST", "/api/autonomous/preview", None),
         ("POST", "/api/assistant/chat", None),
+        ("POST", "/mcp", None),
         ("PATCH", "/api/assistant/feedback/12", None),
         ("POST", "/api/prometheus/test-connection", None),
         ("POST", "/api/cases/4/rca/suggest", None),
