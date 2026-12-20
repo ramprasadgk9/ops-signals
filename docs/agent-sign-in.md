@@ -205,10 +205,8 @@ send `jwks` inline need none.
   before you let agents register.
 - `/oauth/register` is open to anyone who can reach it. The policy decides what a new registration
   gets: under `auto`, only reading. Use `pending` or `off` where that's too much.
-- The web UI image's nginx puts its own API token on every `/api/` request, replacing the agent's.
-  So through that address, the routes under `/api/mcp/` and `/api/agents/worker` act with every
-  scope. `/mcp`, `/oauth/` and `/.well-known/` pass the agent's token through. For scoped REST
-  calls, give agents the backend's own address, or the chart's ingress, which sends `/api` straight
-  to the backend.
+- Through the web UI's address, the agent routes (`/mcp`, `/oauth/`, `/.well-known/`, `/api/mcp/`
+  and `/api/agents/worker`) pass the agent's own token through, so each agent gets only its scopes.
+  The web UI's nginx adds its API token only to the other `/api/` routes, which the web UI uses.
 - Not built yet: exchanging a company identity provider's token for an Ops Signals token, per-task
   tokens limited to some services, event webhooks, and the A2A protocol.

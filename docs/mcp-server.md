@@ -96,8 +96,10 @@ each with its own scopes. Turn it on with `OPS_SIGNALS_OAUTH_SIGNING_KEY`; see
 Give the agent the web UI's address, the same one people open: `https://ops.example.com/mcp`. Every
 setup passes `/mcp` on to the backend there:
 
-- **Web UI image (Docker Compose, Helm):** its nginx passes `/mcp` on with the agent's own token. It
-  adds no token there, unlike `/api/`, where it adds the API token for the web UI.
+- **Web UI image (Docker Compose, Helm):** its nginx passes `/mcp` and the agent REST routes
+  (`/api/mcp/...`, `/api/agents/worker`) on with the agent's own token. It adds no token there,
+  unlike the rest of `/api/`, where it adds the API token for the web UI. So a call there without a
+  token gets only what an open install allows, and a token gets only its own tools.
 - **Kubernetes with the chart's ingress:** the ingress sends `/mcp` straight to the backend.
 - **Running from source (`./scripts/run_all.sh`):** the dev server on `:5174` passes `/mcp` on too,
   or use the backend's `:8001` directly.

@@ -137,13 +137,20 @@ def test_the_web_ui_nginx_passes_mcp_on_without_adding_a_token() -> None:
     pattern = re.compile(config[start + len("location ~ "): config.index(" {", start)])
     for path in ("/mcp", "/mcp/server-card", "/oauth/register", "/oauth/register/agt_1", "/oauth/token",
                  "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
-                 "/.well-known/oauth-protected-resource/mcp", "/.well-known/jwks.json"):
+                 "/.well-known/oauth-protected-resource/mcp", "/.well-known/jwks.json",
+                 "/api/mcp/findings", "/api/mcp/cases/12/rca", "/api/agents/worker"):
         assert pattern.match(path), path
-    for path in ("/mcpx", "/mcp/other", "/oauth", "/.well-known/other", "/api/mcp/findings"):
+    for path in ("/mcpx", "/mcp/other", "/oauth", "/.well-known/other", "/api/findings", "/api/mcpx",
+                 "/api/agents/clients", "/api/agents/try", "/api/agents/worker/x"):
         assert not pattern.match(path), path
-    block = config[start:]
-    block = block[: block.index("\n  }") + 4]
-    assert "rewrite ^ $uri break;" in block
+    regex_block = config[start: config.index("\n  }", start)]
+    assert "rewrite ^ /__agent$uri last;" in regex_block
+    # nginx refuses proxy_pass with a path inside a regex location, so the regex hands off.
+    assert "proxy_pass" not in regex_block
+    start = config.index("location ^~ /__agent/ {")
+    block = config[start: config.index("\n  }", start)]
+    assert "internal;" in block
+    assert "rewrite ^/__agent(.*)$ $1 break;" in block
     assert "proxy_pass ${OPS_SIGNALS_BACKEND_URL};" in block
     assert "Authorization" not in block
     assert 'proxy_set_header X-Grafana-Context "";' in block
