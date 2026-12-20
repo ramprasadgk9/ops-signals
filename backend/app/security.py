@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import hmac
-from typing import Literal
+import logging
+import re
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from fastapi import Depends, Header, HTTPException, Request
 
-from backend.app import oidc
+from backend.app import agent_oauth, oidc
+from backend.app.agent_scopes import AgentAccess
 from backend.app.alerts.auth import check_bearer_token
 from backend.app.config import SecurityConfig, get_auth_config, get_security_config
+
+logger = logging.getLogger(__name__)
 
 # Reachable without the API token. Health stays open for load balancers and container checks; the
 # receivers are called by Alertmanager and CI/CD systems and check their own tokens instead (falling
@@ -36,6 +41,20 @@ SIGN_IN_ROUTES = frozenset(
         ("POST", "/api/auth/logout"),
     }
 )
+# Discovery, registration and tokens for agents (backend/app/api/oauth.py).
+AGENT_SIGN_IN_ROUTES = frozenset(
+    {
+        ("GET", "/mcp/server-card"),
+        ("GET", agent_oauth.AUTHORIZATION_SERVER_PATH),
+        ("GET", agent_oauth.PROTECTED_RESOURCE_PATH),
+        ("GET", agent_oauth.PROTECTED_RESOURCE_PATH + "/mcp"),
+        ("GET", agent_oauth.JWKS_PATH),
+        ("POST", agent_oauth.REGISTER_PATH),
+        ("POST", agent_oauth.TOKEN_PATH),
+    }
+)
+REGISTER_PATH = agent_oauth.REGISTER_PATH
+WORKER_PATH = "/api/agents/worker"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 MCP_PATH = "/mcp"
 MCP_REST_PREFIX = "/api/mcp/"
@@ -51,6 +70,10 @@ def is_public_route(method: str, path: str) -> bool:
         return True
     # Remote MCP checks its own tokens (backend/app/api/mcp_http.py), the API token among them.
     if normalized == MCP_PATH:
+        return True
+    # How agents find Ops Signals, register and get tokens (backend/app/api/oauth.py): public by design,
+    # they return no secrets and check their own credentials.
+    if (method, normalized) in AGENT_SIGN_IN_ROUTES or normalized.startswith(REGISTER_PATH + "/"):
         return True
     return False
 
@@ -73,18 +96,23 @@ def require_api_token(
         if secret and not oidc.setup_problem(auth, config.api_token) and oidc.read_session(request.cookies.get(oidc.SESSION_COOKIE), secret):
             require_same_site(request, auth.public_url, config.cors_origins)
             return
-    # An agent's MCP token also opens the tool routes under /api/mcp/: the read token their GET routes
-    # (the read-only tools), the write token all of them. Nothing else in the API.
-    if request.url.path.startswith(MCP_REST_PREFIX):
-        access = mcp_token_access(authorization, config)
-        if access == "write" or (access == "read" and request.method in _READ_ONLY_METHODS):
-            return
-        if access == "read":
-            raise HTTPException(status_code=403, detail=MCP_READ_ONLY_REFUSAL)
+    # An agent's token also opens the tool routes under /api/mcp/, each tool to the scope it needs (the
+    # MCP read token: the read-only tools, the GET routes), and its worker description. Nothing else.
+    if request.url.path.startswith(MCP_REST_PREFIX) or request.url.path.rstrip("/") == WORKER_PATH:
+        access = mcp_token_access(authorization, config, request)
+        if access is not None:
+            refusal = rest_refusal(access, request.method, request.url.path)
+            if access.client_id:
+                (logger.info if refusal is None else logger.warning)(
+                    "Agent %s (%s) %s %s %s", access.client_id, access.client_name, "called" if refusal is None else "was refused", request.method, request.url.path
+                )
+            if refusal is None:
+                return
+            raise HTTPException(status_code=403, detail=refusal)
     check_bearer_token(authorization, config.api_token)
 
 
-McpAccess = Literal["read", "write"]
+McpAccess = AgentAccess
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -98,17 +126,48 @@ def _matches(sent: str, expected: str | None) -> bool:
     return bool(expected) and hmac.compare_digest(sent.encode(), expected.encode())
 
 
-def mcp_token_access(authorization: str | None, config: SecurityConfig) -> McpAccess | None:
-    """What an agent's bearer token allows: "write" for the MCP write token or the API token, "read"
-    for the MCP read token, None for no token or another one."""
+def mcp_token_access(authorization: str | None, config: SecurityConfig, request: Request | None = None) -> AgentAccess | None:
+    """What an agent's bearer token allows: every scope for the MCP write token or the API token, the
+    read scopes for the MCP read token, the granted scopes for an access token Ops Signals issued to
+    a registered agent (backend/app/agent_oauth.py); None for no token or another one."""
     sent = _bearer(authorization)
     if not sent:
         return None
     if _matches(sent, config.mcp_write_token) or _matches(sent, config.api_token):
-        return "write"
+        return AgentAccess.of_level("write")
     if _matches(sent, config.mcp_token):
-        return "read"
-    return None
+        return AgentAccess.of_level("read")
+    return agent_oauth.access_from_token(sent, request)
+
+
+@lru_cache(maxsize=1)
+def _rest_tools() -> tuple[tuple[str, re.Pattern[str], str], ...]:
+    """(method, route pattern, tool) for each tool's route under /api/mcp/."""
+    from backend.app.api.mcp import list_tools
+
+    routes = []
+    for tool in list_tools():
+        path = tool["path"].replace("/api/", MCP_REST_PREFIX, 1)
+        pattern = re.compile("^" + re.sub(r"\\\{\w+\\\}", "[^/]+", re.escape(path)) + "/?$")
+        routes.append((tool["method"], pattern, tool["name"]))
+    return tuple(routes)
+
+
+def rest_tool(method: str, path: str) -> str | None:
+    return next((name for verb, pattern, name in _rest_tools() if verb == method and pattern.match(path)), None)
+
+
+def rest_refusal(access: AgentAccess, method: str, path: str) -> str | None:
+    """Why this token can't make this call under /api/mcp/ (or the worker description), or None
+    when it can."""
+    if path.rstrip("/") == WORKER_PATH or (method in _READ_ONLY_METHODS and path.rstrip("/") == MCP_REST_PREFIX + "tools"):
+        return None
+    tool = rest_tool(method, path)
+    if tool is not None and access.allows(tool):
+        return None
+    if access.client_id is None:
+        return None if access.level == "write" else MCP_READ_ONLY_REFUSAL
+    return access.refusal(tool) if tool else "This token opens only the Ops Signals tools under /api/mcp/."
 
 
 def site_origins(request: Request, public_url: str | None) -> set[str]:

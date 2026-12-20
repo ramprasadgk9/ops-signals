@@ -618,6 +618,42 @@ def get_security_config() -> SecurityConfig:
     return config
 
 
+class AgentOAuthConfig(BaseModel):
+    """Agents that register themselves and get short-lived tokens (docs/agent-sign-in.md).
+
+    Off until signing_key is set: the private key (PEM, EC P-256) Ops Signals signs access tokens
+    with. registration says what a new registration gets: "auto" grants the read scopes at once and
+    leaves the rest for an Admin, "pending" leaves everything for an Admin, "off" turns registration
+    off. max_scopes caps what any agent can ever hold.
+    """
+
+    signing_key: str | None = None
+    registration: str = "auto"
+    max_scopes: list[str] | None = None
+    token_minutes: int = 60
+    # Lets a registration's jwks_uri point at a private or loopback address (local testing only).
+    allow_private_jwks_uri: bool = False
+
+
+AGENT_REGISTRATION_POLICIES = {"auto", "pending", "off"}
+
+
+def get_agent_oauth_config() -> AgentOAuthConfig:
+    key = (_env("OPS_SIGNALS_OAUTH_SIGNING_KEY") or "").strip()
+    policy = (_env("OPS_SIGNALS_AGENT_REGISTRATION") or "auto").strip().lower()
+    try:
+        minutes = int(_env("OPS_SIGNALS_AGENT_TOKEN_MINUTES") or 60)
+    except ValueError:
+        minutes = 60
+    return AgentOAuthConfig(
+        signing_key=key.replace("\\n", "\n") or None,
+        registration=policy if policy in AGENT_REGISTRATION_POLICIES else "off",
+        max_scopes=_parse_list(_env("OPS_SIGNALS_AGENT_MAX_SCOPES")),
+        token_minutes=minutes if 5 <= minutes <= 24 * 60 else 60,
+        allow_private_jwks_uri=_parse_bool(_env("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI"), False),
+    )
+
+
 class AuthConfig(BaseModel):
     """Who is using the web UI and the API, beyond the Grafana plugin (docs/web-ui-sign-in.md).
 

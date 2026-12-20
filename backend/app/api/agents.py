@@ -1,5 +1,11 @@
-"""Try agent access (Integrations page, Admin only): call a tool the way a remote agent would, over MCP
-at /mcp or over the REST routes under /api/mcp/, as a read-only or a write agent (docs/mcp-server.md).
+"""Agents (docs/mcp-server.md, docs/agent-sign-in.md).
+
+- GET /api/agents/worker: what Ops Signals offers the calling agent, for its own registry. Open to an
+  agent's token (backend/app/security.py), listing only the scopes that token holds.
+- GET /api/agents/clients, POST .../{client_id}/approve, DELETE .../{client_id}: Admins see the agents
+  that registered themselves, grant the scopes they wait for, and remove them.
+- Try agent access (Integrations page, Admin only): call a tool the way a remote agent would, over MCP
+  at /mcp or over the REST routes under /api/mcp/, as a read-only or a write agent.
 
 The browser never holds an agent's token, so the backend makes the call itself with the chosen access:
 MCP through the same handler as POST /mcp, REST through the app's own routes. A refusal here is the one
@@ -15,15 +21,22 @@ from typing import Any, Literal
 from urllib.parse import quote, urlencode
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.app import agent_oauth
+from backend.app.agent_scopes import SCOPE_DESCRIPTIONS, SCOPES, TOOL_SCOPES, AgentAccess
 
 from backend.app.api import mcp_http
 from backend.app.api.mcp import list_read_only_tools, list_tools
 from backend.app.api.mcp import router as mcp_rest_router
-from backend.app.config import get_auth_config, get_security_config
-from backend.app.security import MCP_PATH, MCP_READ_ONLY_REFUSAL
+from backend.app.config import get_agent_oauth_config, get_auth_config, get_security_config, get_settings
+from backend.app.models.db import get_db
+from backend.app.models.entities import AgentClientEntity
+from backend.app.security import MCP_PATH, MCP_READ_ONLY_REFUSAL, WORKER_PATH, mcp_token_access
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -166,3 +179,111 @@ async def _try_rest(payload: AgentTryRequest, request: Request) -> tuple[AgentRe
     except (ValueError, json.JSONDecodeError):
         answer = response.text
     return sent, response.status_code, answer
+
+
+# --- The worker description an agent reads for its own registry (design step 4) -----------------
+
+
+class WorkerCapabilityOut(BaseModel):
+    scope: str
+    description: str
+    tools: list[str]
+
+
+class WorkerOut(BaseModel):
+    name: str
+    worker_type: str
+    version: str
+    description: str
+    # The scopes the calling token holds, and what each opens.
+    capabilities: list[str]
+    capability_details: list[WorkerCapabilityOut]
+    endpoints: dict[str, str]
+    card: str
+    client_id: str | None = None
+
+
+@router.get("/worker", response_model=WorkerOut)
+def worker_description(request: Request) -> WorkerOut:
+    config = get_security_config()
+    access = mcp_token_access(request.headers.get("Authorization"), config, request)
+    if access is None:
+        # Reached only on an install with no token set, where the read-only tools are open.
+        access = AgentAccess.of_level("read")
+    base = agent_oauth.base_url(request)
+    endpoints = {"mcp": base + MCP_PATH, "rest": base + "/api/mcp", "worker": base + WORKER_PATH}
+    if agent_oauth.enabled():
+        endpoints |= {"token": base + agent_oauth.TOKEN_PATH, "register": base + agent_oauth.REGISTER_PATH}
+    held = [scope for scope in SCOPES if scope in access.scopes]
+    return WorkerOut(
+        name="Ops Signals",
+        worker_type="AI_AGENT",
+        version=get_settings().app_version,
+        description=mcp_http.INSTRUCTIONS,
+        capabilities=held,
+        capability_details=[
+            WorkerCapabilityOut(scope=scope, description=SCOPE_DESCRIPTIONS[scope], tools=[tool for tool, needed in TOOL_SCOPES.items() if needed == scope])
+            for scope in held
+        ],
+        endpoints=endpoints,
+        card=base + MCP_PATH + "/server-card",
+        client_id=access.client_id,
+    )
+
+
+# --- Registered agents, for Admins ---------------------------------------------------------------
+
+
+class AgentClientOut(BaseModel):
+    client_id: str
+    client_name: str
+    owner: str
+    contacts: list[str]
+    software_id: str | None
+    software_version: str | None
+    status: str
+    scope: str
+    pending_scope: str
+    token_endpoint_auth_method: str
+    jwks_uri: str | None
+    created_at: str | None
+    last_token_at: str | None
+
+
+class AgentClientsOut(BaseModel):
+    enabled: bool
+    registration: str
+    clients: list[AgentClientOut]
+
+
+def _client_out(client: AgentClientEntity) -> AgentClientOut:
+    return AgentClientOut(
+        client_id=client.client_id, client_name=client.client_name, owner=client.owner, contacts=list(client.contacts or []),
+        software_id=client.software_id, software_version=client.software_version, status=client.status, scope=client.scope,
+        pending_scope=client.pending_scope, token_endpoint_auth_method=client.token_endpoint_auth_method, jwks_uri=client.jwks_uri,
+        created_at=client.created_at.isoformat() if client.created_at else None,
+        last_token_at=client.last_token_at.isoformat() if client.last_token_at else None,
+    )
+
+
+def _client(db: Session, client_id: str) -> AgentClientEntity:
+    client = db.get(AgentClientEntity, client_id)
+    if client is None or client.status == "removed":
+        raise HTTPException(status_code=404, detail=f"No registered agent {client_id}.")
+    return client
+
+
+@router.get("/clients", response_model=AgentClientsOut)
+def list_clients(db: Session = Depends(get_db)) -> AgentClientsOut:
+    clients = db.scalars(select(AgentClientEntity).where(AgentClientEntity.status != "removed").order_by(AgentClientEntity.created_at.desc())).all()
+    return AgentClientsOut(enabled=agent_oauth.enabled(), registration=get_agent_oauth_config().registration, clients=[_client_out(client) for client in clients])
+
+
+@router.post("/clients/{client_id}/approve", response_model=AgentClientOut)
+def approve_client(client_id: str, db: Session = Depends(get_db)) -> AgentClientOut:
+    return _client_out(agent_oauth.approve_pending(db, _client(db, client_id)))
+
+
+@router.delete("/clients/{client_id}", status_code=204)
+def remove_client(client_id: str, db: Session = Depends(get_db)) -> None:
+    agent_oauth.remove_client(db, _client(db, client_id), "an Admin")

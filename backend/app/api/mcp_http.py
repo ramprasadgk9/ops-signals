@@ -8,6 +8,8 @@ Who may use which tools, from the bearer token:
 
 - OPS_SIGNALS_MCP_WRITE_TOKEN or OPS_SIGNALS_API_TOKEN: every tool.
 - OPS_SIGNALS_MCP_TOKEN: the read-only tools.
+- An access token Ops Signals issued to a registered agent (backend/app/agent_oauth.py): the tools of
+  the scopes it holds.
 - No token set at all: the read-only tools, without a token (a trusted network, like the rest of the
   API without OPS_SIGNALS_API_TOKEN). Write tools always need a token.
 
@@ -25,17 +27,19 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from backend.app import mcp_server
-from backend.app.api.mcp import list_read_only_tools, list_tools
+from backend.app.api.mcp import list_tools
+from backend.app import agent_oauth
+from backend.app.agent_scopes import AgentAccess, Level
 from backend.app.config import SecurityConfig, get_auth_config, get_security_config, get_settings
 from backend.app.identity import current_actor
 from backend.app.roles import RANKS
-from backend.app.security import MCP_PATH, McpAccess, mcp_token_access, site_origins
+from backend.app.security import MCP_PATH, mcp_token_access, site_origins
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["mcp"])
 
-Access = McpAccess
+Access = AgentAccess
 
 # Newest first. A client asking for one of these gets it back; any other gets the newest.
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -53,19 +57,25 @@ INSTRUCTIONS = (
 )
 
 
-def token_access(authorization: str | None, config: SecurityConfig) -> Access | None:
+def token_access(authorization: str | None, config: SecurityConfig, request: Request | None = None) -> Access | None:
     """What the bearer token allows on /mcp, or None when it allows nothing (401). With no token set at
-    all, the read-only tools are open."""
-    if not (config.api_token or config.mcp_token or config.mcp_write_token):
-        return "read"
-    return mcp_token_access(authorization, config)
+    all, the read-only tools are open; an agent's access token can still open more."""
+    access = mcp_token_access(authorization, config, request)
+    if access is None and not (config.api_token or config.mcp_token or config.mcp_write_token):
+        return AgentAccess.of_level("read")
+    return access
 
 
-def _unauthorized() -> HTTPException:
+def _unauthorized(request: Request) -> HTTPException:
+    """401, pointing an MCP client at where to get a token (RFC 9728), when agents can get one."""
+    challenge = 'Bearer realm="ops-signals"'
+    if agent_oauth.enabled():
+        metadata = agent_oauth.base_url(request) + agent_oauth.PROTECTED_RESOURCE_PATH + MCP_PATH
+        challenge += f', resource_metadata="{metadata}"'
     return HTTPException(
         status_code=401,
         detail="Missing or wrong bearer token. Send Authorization: Bearer <token> with an Ops Signals MCP token.",
-        headers={"WWW-Authenticate": 'Bearer realm="ops-signals"'},
+        headers={"WWW-Authenticate": challenge},
     )
 
 
@@ -82,12 +92,12 @@ def _check_origin(request: Request, config: SecurityConfig) -> None:
 def request_access(request: Request) -> Access:
     config = get_security_config()
     _check_origin(request, config)
-    access = token_access(request.headers.get("Authorization"), config)
+    access = token_access(request.headers.get("Authorization"), config, request)
     if access is None:
-        raise _unauthorized()
+        raise _unauthorized(request)
     actor = current_actor(request)
-    if access == "write" and actor is not None and RANKS.get(actor.role or "", 0) < RANKS["Editor"]:
-        return "read"
+    if access.level == "write" and actor is not None and RANKS.get(actor.role or "", 0) < RANKS["Editor"]:
+        return access.read_only()
     return access
 
 
@@ -100,7 +110,7 @@ def _ok(request_id: Any, result: Any) -> dict[str, Any]:
 
 
 def _tools(access: Access) -> list[dict[str, Any]]:
-    tools = list_tools() if access == "write" else list_read_only_tools()
+    tools = [tool for tool in list_tools() if access.allows(tool["name"])]
     return [{"name": tool["name"], "description": tool["description"], "inputSchema": tool["inputSchema"]} for tool in tools]
 
 
@@ -130,8 +140,12 @@ def _call(params: dict[str, Any], access: Access, request_id: Any) -> dict[str, 
         return _error(request_id, _INVALID_PARAMS, "tools/call needs a tool name and an arguments object.")
     if name not in {tool["name"] for tool in list_tools()}:
         return _error(request_id, _INVALID_PARAMS, f"Unknown tool: {name}")
-    if name not in {tool["name"] for tool in _tools(access)}:
-        return _error(request_id, _INVALID_PARAMS, f"{name} changes data, and this token only allows the read-only tools. Use an MCP write token.")
+    if not access.allows(name):
+        if access.client_id:
+            logger.warning("Agent %s (%s) was refused %s over MCP", access.client_id, access.client_name, name)
+        return _error(request_id, _INVALID_PARAMS, access.refusal(name))
+    if access.client_id:
+        logger.info("Agent %s (%s) called %s over MCP", access.client_id, access.client_name, name)
     try:
         mcp_server.bind_backend_runtime()
         result = mcp_server._call_tool(name, arguments)
@@ -141,8 +155,10 @@ def _call(params: dict[str, Any], access: Access, request_id: Any) -> dict[str, 
     return _ok(request_id, {"content": [{"type": "text", "text": text}], "isError": False})
 
 
-def handle_message(message: Any, access: Access) -> dict[str, Any] | None:
+def handle_message(message: Any, access: Access | Level) -> dict[str, Any] | None:
     """One JSON-RPC message in, its response out (None for a notification or a client's response)."""
+    if isinstance(access, str):
+        access = AgentAccess.of_level(access)
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         return _error(None, _INVALID_REQUEST, "Not a JSON-RPC 2.0 message.")
     method = message.get("method")

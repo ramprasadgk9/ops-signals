@@ -84,6 +84,13 @@ stdio server and no extra process to run.
    }
    ```
 
+### Let agents register themselves
+
+Instead of handing out these tokens, you can let agents add Ops Signals by themselves: they read
+`/mcp/server-card`, register at `/oauth/register` and get 1-hour access tokens at `/oauth/token`,
+each with its own scopes. Turn it on with `OPS_SIGNALS_OAUTH_SIGNING_KEY`; see
+[agent-sign-in.md](agent-sign-in.md).
+
 ### Which address to give the agent
 
 Give the agent the web UI's address, the same one people open: `https://ops.example.com/mcp`. Every
@@ -107,11 +114,13 @@ In Kubernetes, put the tokens in a Secret and pass them with `backend.extraEnv` 
 | --- | --- |
 | `OPS_SIGNALS_MCP_WRITE_TOKEN` or `OPS_SIGNALS_API_TOKEN` | every tool, as `mcp-write` |
 | `OPS_SIGNALS_MCP_TOKEN` | the read-only tools, as `mcp` |
+| an access token from `/oauth/token` ([agent sign-in](agent-sign-in.md)) | the tools of the scopes it holds |
 | none, while none of the three is set | the read-only tools (a trusted network only) |
 
 - Write tools always need a token. A read-only token can't see them in `tools/list`, and calling
   one is refused with an error that says it needs a write token.
-- A missing or wrong token gets `401` with `WWW-Authenticate: Bearer`.
+- A missing or wrong token gets `401` with `WWW-Authenticate: Bearer`. With agent sign-in on, the
+  header also names `resource_metadata`, where an MCP client finds how to get a token.
 - An MCP token opens `/mcp` and the same tools' REST routes under `/api/mcp/` (the read-only token
   their `GET` routes, the write token all of them), not the rest of the API. Give agents MCP tokens
   rather than the API token, so you can change one without signing out the web UI.

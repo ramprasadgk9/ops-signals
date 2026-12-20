@@ -229,7 +229,8 @@ web:
 # Stdio MCP server for IDEs / external agents. Off by default in Kubernetes as MCP runs over stdio.
 # Remote agents don't need it: the backend serves MCP over HTTP at /mcp (the ingress routes it). Give
 # them tokens with OPS_SIGNALS_MCP_TOKEN (read-only tools) and OPS_SIGNALS_MCP_WRITE_TOKEN (every tool)
-# under backend.extraEnv, from a Secret with secretKeyRef (docs/mcp-server.md).
+# under backend.extraEnv, from a Secret with secretKeyRef (docs/mcp-server.md). To let agents register
+# themselves instead, set OPS_SIGNALS_OAUTH_SIGNING_KEY the same way (docs/agent-sign-in.md).
 mcp:
   enabled: false
   image:

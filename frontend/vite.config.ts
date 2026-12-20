@@ -37,6 +37,15 @@ export default defineConfig({
         target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
         changeOrigin: true,
       },
+      // How agents find Ops Signals, register and get tokens (docs/agent-sign-in.md).
+      '/oauth': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
+      '/.well-known': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
     },
   },
   test: {

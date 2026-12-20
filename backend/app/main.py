@@ -26,6 +26,7 @@ from backend.app.api.autonomous import router as autonomous_router
 from backend.app.api.mcp import router as mcp_router
 from backend.app.api.mcp_http import router as mcp_http_router
 from backend.app.api.agents import router as agents_router
+from backend.app.api.oauth import router as oauth_router
 from backend.app.api.events import router as events_router
 from backend.app.api.behavior_definitions import router as behavior_definitions_router
 from backend.app.api.behavior_evaluations import router as behavior_evaluations_router
@@ -523,6 +524,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app.include_router(mcp_router)
     app.include_router(mcp_http_router)
     app.include_router(agents_router)
+    app.include_router(oauth_router)
     app.include_router(alerts_router)
     app.include_router(ai_router)
     app.include_router(demo_router)
