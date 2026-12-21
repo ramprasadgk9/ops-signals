@@ -32,6 +32,7 @@ frontend/playwright-report/
 *.tsbuildinfo
 
 # Environment and secrets
+*.pem
 .env
 .env.*
 !.env.example

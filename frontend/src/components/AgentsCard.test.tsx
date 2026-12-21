@@ -94,6 +94,12 @@ describe('AgentsCard', () => {
     expect(await screen.findByText(/Read-only MCP token set · write token not set\./)).toBeTruthy();
   });
 
+  it('says when agents sign in with their own tokens', async () => {
+    vi.mocked(api.agentStatus).mockResolvedValue({ ...status, agent_sign_in: true, tokens: { mcp_read: false, mcp_write: false, api: false } });
+    renderCard();
+    expect(await screen.findByText(/write token not set · agent sign-in on\./)).toBeTruthy();
+  });
+
   it('warns when no token is set and /mcp is open', async () => {
     vi.mocked(api.agentStatus).mockResolvedValue({ ...status, open_without_token: true, tokens: { mcp_read: false, mcp_write: false, api: false } });
     renderCard();

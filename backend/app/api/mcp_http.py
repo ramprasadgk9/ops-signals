@@ -57,16 +57,21 @@ INSTRUCTIONS = (
 )
 
 
+def open_without_token(config: SecurityConfig) -> bool:
+    return not (config.api_token or config.mcp_token or config.mcp_write_token or agent_oauth.enabled())
+
+
 def token_access(authorization: str | None, config: SecurityConfig, request: Request | None = None) -> Access | None:
-    """What the bearer token allows on /mcp, or None when it allows nothing (401). With no token set at
-    all, the read-only tools are open; an agent's access token can still open more."""
+    """What the bearer token allows on /mcp, or None when it allows nothing (401). With no token set and
+    agent sign-in off, the read-only tools are open. With sign-in on they are not: an agent whose token
+    expired or was removed has to get the 401 that tells it to sign in again."""
     access = mcp_token_access(authorization, config, request)
-    if access is None and not (config.api_token or config.mcp_token or config.mcp_write_token):
+    if access is None and open_without_token(config):
         return AgentAccess.of_level("read")
     return access
 
 
-def _unauthorized(request: Request) -> HTTPException:
+def unauthorized(request: Request) -> HTTPException:
     """401, pointing an MCP client at where to get a token (RFC 9728), when agents can get one."""
     challenge = 'Bearer realm="ops-signals"'
     if agent_oauth.enabled():
@@ -94,7 +99,7 @@ def request_access(request: Request) -> Access:
     _check_origin(request, config)
     access = token_access(request.headers.get("Authorization"), config, request)
     if access is None:
-        raise _unauthorized(request)
+        raise unauthorized(request)
     actor = current_actor(request)
     if access.level == "write" and actor is not None and RANKS.get(actor.role or "", 0) < RANKS["Editor"]:
         return access.read_only()
@@ -142,10 +147,10 @@ def _call(params: dict[str, Any], access: Access, request_id: Any) -> dict[str, 
         return _error(request_id, _INVALID_PARAMS, f"Unknown tool: {name}")
     if not access.allows(name):
         if access.client_id:
-            logger.warning("Agent %s (%s) was refused %s over MCP", access.client_id, access.client_name, name)
+            logger.warning("Agent %s (%r) was refused %s over MCP", access.client_id, access.client_name, name)
         return _error(request_id, _INVALID_PARAMS, access.refusal(name))
     if access.client_id:
-        logger.info("Agent %s (%s) called %s over MCP", access.client_id, access.client_name, name)
+        logger.info("Agent %s (%r) called %s over MCP", access.client_id, access.client_name, name)
     try:
         mcp_server.bind_backend_runtime()
         result = mcp_server._call_tool(name, arguments)
@@ -194,7 +199,8 @@ def _json(payload: Any) -> Response:
 
 @router.post(MCP_PATH)
 async def mcp_post(request: Request) -> Response:
-    access = request_access(request)
+    # Off the event loop: checking a registered agent's token can read the database.
+    access = await run_in_threadpool(request_access, request)
     version = request.headers.get("MCP-Protocol-Version")
     if version is not None and version not in SUPPORTED_PROTOCOL_VERSIONS:
         return Response(

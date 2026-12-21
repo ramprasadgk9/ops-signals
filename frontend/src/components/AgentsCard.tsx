@@ -56,7 +56,7 @@ function tokenLine(status: AgentStatus): string {
   if (status.open_without_token) return 'No agent token set: /mcp serves the read-only tools to anyone who can reach the backend.';
   const read = status.tokens.mcp_read ? 'Read-only MCP token set' : 'Read-only MCP token not set';
   const write = status.tokens.mcp_write ? 'write token set' : 'write token not set';
-  return `${read} · ${write}.`;
+  return `${read} · ${write}${status.agent_sign_in ? ' · agent sign-in on' : ''}.`;
 }
 
 /** Integrations-page card for AI agents and scripts: which agent tokens are set, how to connect one,

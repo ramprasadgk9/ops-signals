@@ -4,6 +4,10 @@ backend/app/api/oauth.py; design steps 1 to 4 in docs/agent-sign-in.md)."""
 from __future__ import annotations
 
 import base64
+import json
+import logging
+import socket
+import threading
 import time
 import uuid
 
@@ -31,7 +35,8 @@ def _pem(key: ec.EllipticCurvePrivateKey) -> str:
 @pytest.fixture(autouse=True)
 def _agent_sign_in(monkeypatch):
     for name in ("OPS_SIGNALS_API_TOKEN", "OPS_SIGNALS_MCP_TOKEN", "OPS_SIGNALS_MCP_WRITE_TOKEN", "OPS_SIGNALS_AUTH_MODE", "OPS_SIGNALS_DEV_USER",
-                 "OPS_SIGNALS_PUBLIC_URL", "OPS_SIGNALS_AGENT_REGISTRATION", "OPS_SIGNALS_AGENT_MAX_SCOPES", "OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI"):
+                 "OPS_SIGNALS_PUBLIC_URL", "OPS_SIGNALS_AGENT_REGISTRATION", "OPS_SIGNALS_AGENT_MAX_SCOPES", "OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI",
+                 "OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPS_SIGNALS_OAUTH_SIGNING_KEY", _pem(ec.generate_private_key(ec.SECP256R1())))
     agent_oauth._client_cache.clear()
@@ -324,11 +329,11 @@ def test_keys_fetched_from_jwks_uri(client: TestClient, monkeypatch) -> None:
     agent = Agent()
     fetched: list[str] = []
 
-    def fake_get(url, **kwargs):
+    async def fake_download(url):
         fetched.append(url)
-        return httpx.Response(200, json={"keys": [agent.jwk]}, request=httpx.Request("GET", url))
+        return json.dumps({"keys": [agent.jwk]}).encode()
 
-    monkeypatch.setattr(agent_oauth.httpx, "get", fake_get)
+    monkeypatch.setattr(agent_oauth, "_download", fake_download)
     response = client.post("/oauth/register", json=_registration(jwks_uri="http://localhost:9999/jwks.json"))
     assert response.status_code == 201, response.text
     agent.client_id = response.json()["client_id"]
@@ -425,3 +430,213 @@ def test_worker_description_lists_what_the_token_holds(client: TestClient, token
     assert env_read["capabilities"] == ["findings:read", "cases:read"] and env_read["client_id"] is None
     assert client.get("/api/agents/worker", headers={"Authorization": f"Bearer {API_TOKEN}"}).json()["capabilities"] == ["findings:read", "cases:read", "ask", "cases:write"]
     assert client.get("/api/agents/worker").status_code == 401
+
+
+# --- Limits on what an agent can do to the backend -------------------------------------------------
+
+
+def test_with_sign_in_on_mcp_always_needs_a_valid_token(client: TestClient, monkeypatch) -> None:
+    """No environment token set: an expired, removed or missing token must get the 401 that tells the
+    agent to sign in again, not quiet read access."""
+    agent = Agent()
+    _register(client, agent)
+    token = _access_token(client, agent)
+    assert _rpc(client, "tools/list", {}, token).status_code == 200
+    for refused in (None, "not-a-token", token[:-4] + "AAAA"):
+        response = _rpc(client, "tools/list", {}, refused)
+        assert response.status_code == 401
+        assert "resource_metadata=" in response.headers["www-authenticate"]
+    assert client.get("/api/agents/worker").status_code == 401
+    assert client.get("/api/agents/status").json()["open_without_token"] is False
+    assert client.get("/api/agents/status").json()["agent_sign_in"] is True
+
+    client.delete(f"/api/agents/clients/{agent.client_id}")
+    assert _rpc(client, "tools/list", {}, token).status_code == 401
+
+    # Without a signing key an install with no token stays open for reading, as before.
+    monkeypatch.delenv("OPS_SIGNALS_OAUTH_SIGNING_KEY")
+    assert _tool_names(client, "not-a-token") == READ_TOOLS
+    assert client.get("/api/agents/worker").status_code == 200
+
+
+def test_lowering_the_scope_cap_limits_agents_already_registered(client: TestClient, monkeypatch, tokens) -> None:
+    admin = {"Authorization": f"Bearer {API_TOKEN}"}
+    approved, waiting = Agent(), Agent()
+    _register(client, approved)
+    _register(client, waiting)
+    client.post(f"/api/agents/clients/{approved.client_id}/approve", headers=admin)
+    token = _access_token(client, approved)
+    assert "update_rca" in _tool_names(client, token)
+
+    monkeypatch.setenv("OPS_SIGNALS_AGENT_MAX_SCOPES", "findings:read,cases:read")
+    assert _tool_names(client, token) == READ_TOOLS
+    assert _token(client, approved).json()["scope"] == "findings:read cases:read"
+    assert _token(client, approved, scope="cases:write").json()["error"] == "invalid_scope"
+    listed = {item["client_id"]: item for item in client.get("/api/agents/clients", headers=admin).json()["clients"]}
+    assert listed[approved.client_id]["scope"] == "findings:read cases:read"
+
+    refused = client.post(f"/api/agents/clients/{waiting.client_id}/approve", headers=admin)
+    assert refused.status_code == 409 and "OPS_SIGNALS_AGENT_MAX_SCOPES" in refused.json()["detail"]
+
+    # Raising the cap again gives both back what they had: nothing was rewritten.
+    monkeypatch.delenv("OPS_SIGNALS_AGENT_MAX_SCOPES")
+    assert "update_rca" in _tool_names(client, _access_token(client, approved))
+    assert client.post(f"/api/agents/clients/{waiting.client_id}/approve", headers=admin).json()["scope"] == "findings:read cases:read cases:write"
+
+
+def test_registrations_per_hour_are_limited(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setenv("OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR", "2")
+    first = Agent()
+    _register(client, first)
+    _register(client, Agent())
+    response = client.post("/oauth/register", json=_registration(jwks={"keys": [Agent().jwk]}))
+    assert response.status_code == 429
+    assert response.json()["error"] == "temporarily_unavailable"
+    assert int(response.headers["retry-after"]) > 0
+    # Agents already registered still sign in.
+    assert _token(client, first).status_code == 200
+
+
+def test_oversized_requests_are_refused_and_only_known_key_fields_are_kept(client: TestClient) -> None:
+    agent = Agent()
+    huge = _registration(jwks={"keys": [agent.jwk | {"note": "x" * 100_000}]})
+    assert client.post("/oauth/register", json=huge).status_code == 413
+    assert client.post("/oauth/register", content=iter([json.dumps(huge).encode()]), headers={"Content-Type": "application/json"}).status_code == 413
+    assert client.post("/oauth/token", data={"grant_type": "client_credentials", "client_secret": "x" * 100_000}).status_code == 413
+    assert client.post("/oauth/register", content=b"[" * 60_000).status_code == 400
+
+    agent.jwk |= {"note": "x" * 1000}
+    kept = _register(client, agent)["jwks"]["keys"][0]
+    assert set(kept) == {"kty", "crv", "x", "y", "kid", "use"}
+    assert _token(client, agent).status_code == 200
+
+
+@pytest.mark.parametrize("field", ["client_name", "owner", "software_id"])
+@pytest.mark.parametrize("character", ["\n", "\r", "\x1b", "\x00", "\u2028"])
+def test_names_cannot_write_their_own_log_lines(client: TestClient, field: str, character: str) -> None:
+    changes = {field: f"bot{character}WARNING Agent agt_1 approved by an Admin"}
+    response = client.post("/oauth/register", json=_registration(jwks={"keys": [Agent().jwk]}, **changes))
+    assert response.status_code == 400
+    assert field in response.json()["error_description"]
+
+
+def test_ordinary_names_in_any_language_work(client: TestClient) -> None:
+    for name in ("Agent d'été", "監視エージェント", "علی\u200cرضا bot", "on-call 🤖"):
+        assert _register(client, Agent(), client_name=name)["client_name"] == name
+
+
+def test_a_request_path_cannot_write_its_own_log_line(client: TestClient, tokens, caplog) -> None:
+    agent = Agent()
+    _register(client, agent)
+    token = _access_token(client, agent)
+    with caplog.at_level(logging.INFO):
+        client.get("/api/mcp/cases/1%0AWARNING%20forged", headers={"Authorization": f"Bearer {token}"})
+    lines = [record.getMessage() for record in caplog.records if agent.client_id in record.getMessage()]
+    assert lines and all("\n" not in line for line in lines)
+
+
+@pytest.fixture()
+def dripping_server():
+    """A key server that sends one header byte at a time, each well inside a per-read timeout."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+    hits: list[float] = []
+
+    def drip(connection) -> None:
+        with connection:
+            try:
+                connection.recv(4096)
+                for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 1000:
+                    if stop.wait(0.2):
+                        return
+                    connection.send(bytes([byte]))
+            except OSError:
+                return
+
+    def serve() -> None:
+        while not stop.is_set():
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            hits.append(time.monotonic())
+            threading.Thread(target=drip, args=(connection,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{listener.getsockname()[1]}/jwks.json", hits
+    stop.set()
+    listener.close()
+
+
+def test_a_dripping_key_server_is_cut_off_and_not_asked_again_at_once(client: TestClient, monkeypatch, dripping_server) -> None:
+    url, hits = dripping_server
+    monkeypatch.setenv("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI", "true")
+    monkeypatch.setattr(agent_oauth, "JWKS_FETCH_SECONDS", 1.0)
+    agent = Agent()
+    agent.client_id = client.post("/oauth/register", json=_registration(jwks_uri=url)).json()["client_id"]
+    started = time.monotonic()
+    response = _token(client, agent)
+    assert response.status_code == 401 and "can't be read" in response.json()["error_description"]
+    assert time.monotonic() - started < 3
+    started = time.monotonic()
+    assert _token(client, agent).status_code == 401
+    assert time.monotonic() - started < 0.5
+    assert len(hits) == 1
+
+
+def test_unknown_keys_do_not_make_the_backend_fetch_every_time(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setenv("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI", "true")
+    agent, rolled = Agent(), Agent()
+    rolled.jwk["kid"] = "agent1-key-2"
+    served, fetched = [agent.jwk], []
+
+    async def fake_download(url):
+        fetched.append(url)
+        return json.dumps({"keys": served}).encode()
+
+    monkeypatch.setattr(agent_oauth, "_download", fake_download)
+    agent.client_id = rolled.client_id = client.post("/oauth/register", json=_registration(jwks_uri="http://localhost:9999/jwks.json")).json()["client_id"]
+    assert _token(client, agent).status_code == 200
+
+    def rolled_assertion() -> str:
+        now = int(time.time())
+        claims = {"iss": agent.client_id, "sub": agent.client_id, "aud": f"{BASE}/oauth/token", "jti": str(uuid.uuid4()), "exp": now + 120}
+        return jwt.encode(claims, rolled.key, algorithm="ES256", headers={"kid": "agent1-key-2"})
+
+    # A new key is picked up straight away: one extra fetch.
+    served.append(rolled.jwk)
+    assert _token(client, agent, rolled_assertion()).status_code == 200
+    assert len(fetched) == 2
+    # Made-up keys then cause no more fetches for a while.
+    for _ in range(5):
+        made_up = jwt.encode({"iss": agent.client_id}, agent.key, algorithm="ES256", headers={"kid": "made-up"})
+        assert _token(client, agent, made_up).status_code == 401
+    assert len(fetched) == 2
+
+
+def test_a_key_set_that_is_too_large_is_refused(client: TestClient, monkeypatch) -> None:
+    import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            try:
+                self.wfile.write(b" " * (agent_oauth.JWKS_MAX_BYTES * 4))
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI", "true")
+        agent = Agent()
+        agent.client_id = client.post("/oauth/register", json=_registration(jwks_uri=f"http://127.0.0.1:{server.server_port}/k")).json()["client_id"]
+        response = _token(client, agent)
+        assert response.status_code == 401 and "too large" in response.json()["error_description"]
+    finally:
+        server.shutdown()
+        server.server_close()

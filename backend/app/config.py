@@ -624,13 +624,15 @@ class AgentOAuthConfig(BaseModel):
     Off until signing_key is set: the private key (PEM, EC P-256) Ops Signals signs access tokens
     with. registration says what a new registration gets: "auto" grants the read scopes at once and
     leaves the rest for an Admin, "pending" leaves everything for an Admin, "off" turns registration
-    off. max_scopes caps what any agent can ever hold.
+    off. max_scopes caps what any agent can hold, also one registered before the cap was set.
+    registrations_per_hour limits new clients for the whole install.
     """
 
     signing_key: str | None = None
     registration: str = "auto"
     max_scopes: list[str] | None = None
     token_minutes: int = 60
+    registrations_per_hour: int = 20
     # Lets a registration's jwks_uri point at a private or loopback address (local testing only).
     allow_private_jwks_uri: bool = False
 
@@ -645,11 +647,16 @@ def get_agent_oauth_config() -> AgentOAuthConfig:
         minutes = int(_env("OPS_SIGNALS_AGENT_TOKEN_MINUTES") or 60)
     except ValueError:
         minutes = 60
+    try:
+        per_hour = int(_env("OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR") or 20)
+    except ValueError:
+        per_hour = 20
     return AgentOAuthConfig(
         signing_key=key.replace("\\n", "\n") or None,
         registration=policy if policy in AGENT_REGISTRATION_POLICIES else "off",
         max_scopes=_parse_list(_env("OPS_SIGNALS_AGENT_MAX_SCOPES")),
         token_minutes=minutes if 5 <= minutes <= 24 * 60 else 60,
+        registrations_per_hour=per_hour if 1 <= per_hour <= 10_000 else 20,
         allow_private_jwks_uri=_parse_bool(_env("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI"), False),
     )
 

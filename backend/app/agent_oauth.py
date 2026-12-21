@@ -13,6 +13,7 @@ keys from its jwks_uri; a client that sends its keys inline (jwks) needs none.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -23,7 +24,9 @@ import secrets
 import socket
 import threading
 import time
+import unicodedata
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -35,7 +38,7 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi import Request
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -65,13 +68,25 @@ MAX_ASSERTION_SECONDS = 300
 CLIENT_CACHE_SECONDS = 10
 JWKS_CACHE_SECONDS = 300
 JWKS_MAX_BYTES = 64 * 1024
+# Fetching an agent's keys from its jwks_uri happens before it has proved who it is, so a slow or
+# hostile key server must not be able to hold up the backend: one deadline for the whole fetch, a few
+# at a time, and a wait before asking again after a failure or for a key that isn't there.
+JWKS_FETCH_SECONDS = 5.0
+JWKS_RETRY_SECONDS = 60
+JWKS_CONCURRENT_FETCHES = 4
+# The largest body /oauth/register and /oauth/token read.
+MAX_REQUEST_BYTES = 64 * 1024
+# What is kept of a public key (RFC 7517, RFC 7518): anything else an agent sends is dropped.
+_PUBLIC_KEY_FIELDS = ("kty", "crv", "x", "y", "n", "e", "kid", "use", "alg")
+_MAX_KEY_FIELD = 1400  # an 8192-bit RSA modulus
 
 
 class OAuthError(Exception):
     """An OAuth error answer: {"error": ..., "error_description": ...} with this status."""
 
-    def __init__(self, status: int, error: str, description: str) -> None:
+    def __init__(self, status: int, error: str, description: str, retry_after: int | None = None) -> None:
         super().__init__(description)
+        self.retry_after = retry_after
         self.status = status
         self.error = error
         self.description = description
@@ -192,6 +207,12 @@ def protected_resource_metadata(request: Request, resource_path: str) -> dict[st
 # --- Registration (RFC 7591, RFC 7592) -----------------------------------------------------------
 
 
+def _one_line(value: str) -> bool:
+    """No line breaks or control characters: these values are written to the log, where a line break
+    would let an agent add lines of its own. Letters, marks and emoji of any language are fine."""
+    return not any(unicodedata.category(character) in {"Cc", "Cs", "Zl", "Zp"} for character in value)
+
+
 def _text(payload: dict[str, Any], name: str, limit: int, required: bool = True) -> str | None:
     value = payload.get(name)
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -200,6 +221,8 @@ def _text(payload: dict[str, Any], name: str, limit: int, required: bool = True)
         return None
     if not isinstance(value, str) or len(value.strip()) > limit:
         raise OAuthError(400, "invalid_client_metadata", f"{name} must be text of at most {limit} characters.")
+    if not _one_line(value.strip()):
+        raise OAuthError(400, "invalid_client_metadata", f"{name} must be one line, without control characters.")
     return value.strip()
 
 
@@ -207,7 +230,7 @@ def _contacts(payload: dict[str, Any]) -> list[str]:
     value = payload.get("contacts")
     if not isinstance(value, list) or not value:
         raise OAuthError(400, "invalid_client_metadata", "contacts is required: a list of at least one email address to tell about access changes.")
-    if len(value) > 10 or not all(isinstance(item, str) and "@" in item and 3 <= len(item) <= 200 for item in value):
+    if len(value) > 10 or not all(isinstance(item, str) and "@" in item and 3 <= len(item) <= 200 and _one_line(item) for item in value):
         raise OAuthError(400, "invalid_client_metadata", "contacts must be up to 10 email addresses.")
     return [item.strip() for item in value]
 
@@ -233,16 +256,44 @@ def check_public_url(url: str, allow_private: bool) -> None:
 def _public_jwks(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or not isinstance(value.get("keys"), list) or not 1 <= len(value["keys"]) <= 10:
         raise OAuthError(400, "invalid_client_metadata", "jwks must be a JSON Web Key Set with 1 to 10 keys.")
+    kept = []
     for key in value["keys"]:
         if not isinstance(key, dict) or key.get("kty") not in {"EC", "RSA"}:
             raise OAuthError(400, "invalid_client_metadata", "Each key in jwks must be an EC (P-256) or RSA public key.")
         if any(part in key for part in ("d", "p", "q", "dp", "dq", "qi")):
             raise OAuthError(400, "invalid_client_metadata", "jwks holds a private key. Send only the public part.")
+        key = {field: key[field] for field in _PUBLIC_KEY_FIELDS if key.get(field) is not None}
+        if not all(isinstance(part, str) and len(part) <= _MAX_KEY_FIELD for part in key.values()):
+            raise OAuthError(400, "invalid_client_metadata", f"Each part of a key in jwks must be text of at most {_MAX_KEY_FIELD} characters.")
         try:
             jwt.PyJWK(key, algorithm="ES256" if key["kty"] == "EC" else "RS256")
         except jwt.PyJWTError as exc:
             raise OAuthError(400, "invalid_client_metadata", f"A key in jwks can't be used: {exc}") from exc
-    return value
+        kept.append(key)
+    return {"keys": kept}
+
+
+def capped(scopes: Iterable[str], config: AgentOAuthConfig | None = None) -> frozenset[str]:
+    """These scopes within OPS_SIGNALS_AGENT_MAX_SCOPES. Applied whenever scopes are used, not only
+    when they are granted, so lowering the cap limits agents already registered; what they were
+    granted stays stored, so raising it gives that back."""
+    config = config or get_agent_oauth_config()
+    return frozenset(scopes) if config.max_scopes is None else frozenset(scopes) & frozenset(config.max_scopes)
+
+
+def held_scope(client: AgentClientEntity) -> str:
+    """What the client can use now: what it was granted, within the cap."""
+    return scope_string(capped(parse_scopes(client.scope)))
+
+
+def _check_registration_rate(db: Session, config: AgentOAuthConfig) -> None:
+    """Registering needs no credentials, so new clients are limited for the whole install (counted in
+    the database, so across pods too). Agents already registered are not affected."""
+    since = _now() - timedelta(hours=1)
+    recent = db.scalar(select(func.count()).select_from(AgentClientEntity).where(AgentClientEntity.created_at > since)) or 0
+    if recent >= config.registrations_per_hour:
+        logger.warning("Refused a new agent registration: %d in the last hour, the limit (OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR)", recent)
+        raise OAuthError(429, "temporarily_unavailable", "Too many new agents registered in the last hour. Try again later.", retry_after=600)
 
 
 def _granted(requested: list[str], config: AgentOAuthConfig) -> tuple[list[str], list[str]]:
@@ -268,7 +319,7 @@ def client_view(client: AgentClientEntity, base: str) -> dict[str, Any]:
         "owner": client.owner,
         "contacts": client.contacts,
         "status": client.status,
-        "scope": client.scope,
+        "scope": held_scope(client),
         "pending_scope": client.pending_scope,
         "grant_types": [CLIENT_CREDENTIALS],
         "token_endpoint_auth_method": client.token_endpoint_auth_method,
@@ -314,6 +365,7 @@ def register(payload: Any, db: Session, base: str, config: AgentOAuthConfig | No
         raise OAuthError(400, "invalid_client_metadata", f"{method} uses a client secret; leave out jwks and jwks_uri, or use private_key_jwt.")
 
     granted, pending = _granted(requested, config)
+    _check_registration_rate(db, config)
     client_secret = "sec_" + secrets.token_urlsafe(32) if method != "private_key_jwt" else None
     registration_token = "reg_" + secrets.token_urlsafe(32)
     now = _now()
@@ -338,7 +390,7 @@ def register(payload: Any, db: Session, base: str, config: AgentOAuthConfig | No
     db.add(client)
     db.commit()
     db.refresh(client)
-    logger.warning("Agent %s (%s, owner %s) registered: scope %r, waiting for an Admin: %r", client.client_id, name, owner, client.scope, client.pending_scope)
+    logger.warning("Agent %s (%r, owner %r) registered: scope %r, waiting for an Admin: %r", client.client_id, name, owner, client.scope, client.pending_scope)
     answer = client_view(client, base) | {"registration_access_token": registration_token}
     if client_secret:
         answer |= {"client_secret": client_secret, "client_secret_expires_at": 0}
@@ -364,7 +416,7 @@ def remove_client(db: Session, client: AgentClientEntity, who: str) -> None:
     client.updated_at = _now()
     db.commit()
     forget_client(client.client_id)
-    logger.warning("Agent %s (%s) removed by %s; its tokens stop working", client.client_id, client.client_name, who)
+    logger.warning("Agent %s (%r) removed by %s; its tokens stop working", client.client_id, client.client_name, who)
 
 
 def delete_registration(db: Session, client_id: str, authorization: str | None) -> None:
@@ -372,40 +424,93 @@ def delete_registration(db: Session, client_id: str, authorization: str | None) 
 
 
 def approve_pending(db: Session, client: AgentClientEntity) -> AgentClientEntity:
-    """An Admin grants what the client asked for and is still waiting for."""
-    held = set(parse_scopes(client.scope)) | set(parse_scopes(client.pending_scope))
-    client.scope, client.pending_scope = scope_string(held), ""
-    client.status = "active" if held else client.status
+    """An Admin grants what the client asked for and is still waiting for, within the scope cap; the
+    rest keeps waiting."""
+    pending = set(parse_scopes(client.pending_scope))
+    grant = capped(pending)
+    if pending and not grant:
+        raise OAuthError(409, "access_denied", f"OPS_SIGNALS_AGENT_MAX_SCOPES doesn't allow {scope_string(pending)}. Raise it first, then approve again.")
+    client.scope, client.pending_scope = scope_string(set(parse_scopes(client.scope)) | grant), scope_string(pending - grant)
+    client.status = "active" if client.scope else client.status
     client.updated_at = _now()
     db.commit()
     forget_client(client.client_id)
-    logger.warning("Agent %s (%s) approved by an Admin: scope %r", client.client_id, client.client_name, client.scope)
+    logger.warning("Agent %s (%r) approved by an Admin: scope %r", client.client_id, client.client_name, client.scope)
     return client
 
 
 # --- Token endpoint ------------------------------------------------------------------------------
 
-_jwks_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+@dataclass
+class _FetchedKeys:
+    fetched_at: float
+    keys: dict[str, Any] | None  # None after a failed fetch
+    problem: str = ""
+    # When the set was last read again for a key it didn't have.
+    refreshed_at: float | None = None
+
+
+_jwks_cache: dict[str, _FetchedKeys] = {}
 _jwks_lock = threading.Lock()
+_jwks_slots = threading.BoundedSemaphore(JWKS_CONCURRENT_FETCHES)
+
+
+async def _download(url: str) -> bytes:
+    """The body at url, within JWKS_FETCH_SECONDS for everything (an httpx timeout covers only each
+    read, so a server sending a byte at a time never hits it) and JWKS_MAX_BYTES."""
+    async with asyncio.timeout(JWKS_FETCH_SECONDS):
+        async with httpx.AsyncClient(timeout=JWKS_FETCH_SECONDS, follow_redirects=False) as client:
+            async with client.stream("GET", url, headers={"Accept": "application/json"}) as response:
+                response.raise_for_status()
+                body = b""
+                async for chunk in response.aiter_bytes(8192):
+                    body += chunk
+                    if len(body) > JWKS_MAX_BYTES:
+                        raise ValueError("the key set is too large")
+                return body
+
+
+def _keys_unreadable(url: str, problem: str) -> OAuthError:
+    return OAuthError(401, "invalid_client", f"Your public keys at {url} can't be read: {problem}")
 
 
 def _fetch_jwks(url: str, config: AgentOAuthConfig, refresh: bool = False) -> dict[str, Any]:
+    """The keys at an agent's jwks_uri, cached. Called from a worker thread, never the event loop."""
+    now = time.monotonic()
     with _jwks_lock:
         cached = _jwks_cache.get(url)
-        if cached and not refresh and time.monotonic() - cached[0] < JWKS_CACHE_SECONDS:
-            return cached[1]
-    check_public_url(url, config.allow_private_jwks_uri)
+        if cached and cached.keys is None and now - cached.fetched_at < JWKS_RETRY_SECONDS:
+            raise _keys_unreadable(url, f"{cached.problem}. Ops Signals tries again after {JWKS_RETRY_SECONDS} seconds")
+        if cached and cached.keys is not None:
+            if refresh and cached.refreshed_at is not None and now - cached.refreshed_at < JWKS_RETRY_SECONDS:
+                return cached.keys
+            if not refresh and now - cached.fetched_at < JWKS_CACHE_SECONDS:
+                return cached.keys
+    if not _jwks_slots.acquire(blocking=False):
+        raise OAuthError(503, "temporarily_unavailable", "Ops Signals is reading other agents' keys. Try again in a few seconds.", retry_after=5)
     try:
-        response = httpx.get(url, timeout=5, follow_redirects=False, headers={"Accept": "application/json"})
-        response.raise_for_status()
-        if len(response.content) > JWKS_MAX_BYTES:
-            raise ValueError("the key set is too large")
-        keys = _public_jwks(response.json())
-    except (httpx.HTTPError, ValueError, OAuthError) as exc:
-        raise OAuthError(401, "invalid_client", f"Your public keys at {url} can't be read: {exc}") from exc
+        check_public_url(url, config.allow_private_jwks_uri)
+        found = _FetchedKeys(time.monotonic(), _public_jwks(json.loads(asyncio.run(_download(url)))))
+    except TimeoutError:
+        found = _FetchedKeys(time.monotonic(), None, f"no answer within {JWKS_FETCH_SECONDS:g} seconds")
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, RecursionError, OAuthError) as exc:
+        found = _FetchedKeys(time.monotonic(), None, str(exc) or type(exc).__name__)
+    finally:
+        _jwks_slots.release()
+    if refresh:
+        found.refreshed_at = found.fetched_at
     with _jwks_lock:
-        _jwks_cache[url] = (time.monotonic(), keys)
-    return keys
+        # Reading the set again failed: the keys already known stay good until they are due.
+        if refresh and found.keys is None and cached is not None and cached.keys is not None:
+            found = _FetchedKeys(cached.fetched_at, cached.keys, refreshed_at=found.refreshed_at)
+        elif not refresh and cached is not None:
+            found.refreshed_at = cached.refreshed_at
+        _jwks_cache[url] = found
+    if found.keys is None:
+        raise _keys_unreadable(url, found.problem)
+    return found.keys
 
 
 def _assertion_key(client: AgentClientEntity, kid: str | None, alg: str, config: AgentOAuthConfig) -> jwt.PyJWK:
@@ -506,7 +611,9 @@ def issue_token(form: dict[str, str], authorization: str | None, db: Session, ba
         if client.token_endpoint_auth_method == "private_key_jwt" or not _same_hash(sent, client.client_secret_hash):
             raise OAuthError(401, "invalid_client", "Wrong client secret.")
 
-    held = set(parse_scopes(client.scope))
+    held = capped(parse_scopes(client.scope), config)
+    if client.status == "active" and client.scope and not held:
+        raise OAuthError(400, "unauthorized_client", f"This Ops Signals no longer allows agents {client.scope}. Ask its Admin.")
     if client.status != "active" or not held:
         raise OAuthError(400, "unauthorized_client", f"This client holds no scopes yet: {client.pending_scope or 'what it asked for'} waits for an Ops Signals Admin.")
     asked = parse_scopes(form.get("scope"))
@@ -597,5 +704,5 @@ def access_from_token(token: str, request: Request | None) -> AgentAccess | None
     if state is None or not state.active:
         return None
     # A scope an Admin has taken away since the token was issued is gone at once, too.
-    scopes = frozenset(parse_scopes(claims.get("scope"))) & state.scopes
+    scopes = capped(parse_scopes(claims.get("scope"))) & state.scopes
     return AgentAccess(scopes=scopes, client_id=client_id, client_name=state.name)

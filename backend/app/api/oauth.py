@@ -13,10 +13,12 @@ The OAuth ones answer 404 until OPS_SIGNALS_OAUTH_SIGNING_KEY is set.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -38,7 +40,19 @@ def _error(exc: OAuthError) -> JSONResponse:
     headers = dict(_NO_STORE)
     if exc.status == 401:
         headers["WWW-Authenticate"] = f'Bearer error="{exc.error}"' if exc.error == "invalid_token" else 'Basic realm="ops-signals"'
+    if exc.retry_after is not None:
+        headers["Retry-After"] = str(exc.retry_after)
     return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+
+
+async def _body(request: Request) -> bytes:
+    """The request body, refused as soon as it passes the limit: these routes are open to anyone."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > agent_oauth.MAX_REQUEST_BYTES:
+            raise OAuthError(413, "invalid_request", f"The request is larger than {agent_oauth.MAX_REQUEST_BYTES // 1024} KB.")
+    return body
 
 
 def _off() -> JSONResponse:
@@ -92,10 +106,11 @@ def public_keys() -> JSONResponse:
 async def register_client(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     try:
         try:
-            payload = await request.json()
-        except ValueError as exc:
+            payload = json.loads(await _body(request))
+        except (ValueError, RecursionError) as exc:
             raise OAuthError(400, "invalid_client_metadata", "The body must be JSON.") from exc
-        answer = agent_oauth.register(payload, db, agent_oauth.base_url(request))
+        # Off the event loop: it looks up host names and writes to the database.
+        answer = await run_in_threadpool(agent_oauth.register, payload, db, agent_oauth.base_url(request))
     except OAuthError as exc:
         return _error(exc)
     return JSONResponse(answer, status_code=201, headers=_NO_STORE)
@@ -124,8 +139,9 @@ async def token(request: Request, db: Session = Depends(get_db)) -> JSONResponse
     try:
         if not request.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             raise OAuthError(400, "invalid_request", "Send the token request as application/x-www-form-urlencoded.")
-        form = dict(parse_qsl((await request.body()).decode("utf-8", errors="replace"), keep_blank_values=False))
-        answer = agent_oauth.issue_token(form, request.headers.get("Authorization"), db, agent_oauth.base_url(request))
+        form = dict(parse_qsl((await _body(request)).decode("utf-8", errors="replace"), keep_blank_values=False))
+        # Off the event loop: it can wait for the agent's own key server.
+        answer = await run_in_threadpool(agent_oauth.issue_token, form, request.headers.get("Authorization"), db, agent_oauth.base_url(request))
     except OAuthError as exc:
         return _error(exc)
     return JSONResponse(answer, headers=_NO_STORE)

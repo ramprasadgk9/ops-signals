@@ -28,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app import agent_oauth
-from backend.app.agent_scopes import SCOPE_DESCRIPTIONS, SCOPES, TOOL_SCOPES, AgentAccess
+from backend.app.agent_scopes import SCOPE_DESCRIPTIONS, SCOPES, TOOL_SCOPES
 
 from backend.app.api import mcp_http
 from backend.app.api.mcp import list_read_only_tools, list_tools
@@ -36,7 +36,7 @@ from backend.app.api.mcp import router as mcp_rest_router
 from backend.app.config import get_agent_oauth_config, get_auth_config, get_security_config, get_settings
 from backend.app.models.db import get_db
 from backend.app.models.entities import AgentClientEntity
-from backend.app.security import MCP_PATH, MCP_READ_ONLY_REFUSAL, WORKER_PATH, mcp_token_access
+from backend.app.security import MCP_PATH, MCP_READ_ONLY_REFUSAL, WORKER_PATH
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
 
@@ -72,8 +72,10 @@ class AgentStatusOut(BaseModel):
     # own page's address (the web UI passes /mcp and /api/ on to the backend).
     public_url: str | None
     tokens: AgentTokensOut
-    # No token set at all: /mcp serves the read-only tools to anyone who can reach it.
+    # No token set and agent sign-in off: /mcp serves the read-only tools to anyone who can reach it.
     open_without_token: bool
+    # Agents sign in with their own tokens (docs/agent-sign-in.md).
+    agent_sign_in: bool
     tools: list[AgentToolOut]
 
 
@@ -108,7 +110,8 @@ def agent_status() -> AgentStatusOut:
         mcp_path=MCP_PATH,
         public_url=get_auth_config().public_url,
         tokens=AgentTokensOut(mcp_read=bool(config.mcp_token), mcp_write=bool(config.mcp_write_token), api=bool(config.api_token)),
-        open_without_token=not (config.mcp_token or config.mcp_write_token or config.api_token),
+        open_without_token=mcp_http.open_without_token(config),
+        agent_sign_in=agent_oauth.enabled(),
         tools=[
             AgentToolOut(name=tool["name"], description=tool["description"], method=tool["method"], path=rest_path(tool),
                          read_only=tool["name"] in read_only, input_schema=tool["inputSchema"])
@@ -206,10 +209,10 @@ class WorkerOut(BaseModel):
 @router.get("/worker", response_model=WorkerOut)
 def worker_description(request: Request) -> WorkerOut:
     config = get_security_config()
-    access = mcp_token_access(request.headers.get("Authorization"), config, request)
+    # The same answer as /mcp: open for reading only with no token set and agent sign-in off.
+    access = mcp_http.token_access(request.headers.get("Authorization"), config, request)
     if access is None:
-        # Reached only on an install with no token set, where the read-only tools are open.
-        access = AgentAccess.of_level("read")
+        raise mcp_http.unauthorized(request)
     base = agent_oauth.base_url(request)
     endpoints = {"mcp": base + MCP_PATH, "rest": base + "/api/mcp", "worker": base + WORKER_PATH}
     if agent_oauth.enabled():
@@ -259,7 +262,7 @@ class AgentClientsOut(BaseModel):
 def _client_out(client: AgentClientEntity) -> AgentClientOut:
     return AgentClientOut(
         client_id=client.client_id, client_name=client.client_name, owner=client.owner, contacts=list(client.contacts or []),
-        software_id=client.software_id, software_version=client.software_version, status=client.status, scope=client.scope,
+        software_id=client.software_id, software_version=client.software_version, status=client.status, scope=agent_oauth.held_scope(client),
         pending_scope=client.pending_scope, token_endpoint_auth_method=client.token_endpoint_auth_method, jwks_uri=client.jwks_uri,
         created_at=client.created_at.isoformat() if client.created_at else None,
         last_token_at=client.last_token_at.isoformat() if client.last_token_at else None,
@@ -281,7 +284,10 @@ def list_clients(db: Session = Depends(get_db)) -> AgentClientsOut:
 
 @router.post("/clients/{client_id}/approve", response_model=AgentClientOut)
 def approve_client(client_id: str, db: Session = Depends(get_db)) -> AgentClientOut:
-    return _client_out(agent_oauth.approve_pending(db, _client(db, client_id)))
+    try:
+        return _client_out(agent_oauth.approve_pending(db, _client(db, client_id)))
+    except agent_oauth.OAuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.description) from exc
 
 
 @router.delete("/clients/{client_id}", status_code=204)

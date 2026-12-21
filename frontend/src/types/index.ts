@@ -1846,6 +1846,8 @@ export type AgentStatus = {
   public_url: string | null;
   tokens: { mcp_read: boolean; mcp_write: boolean; api: boolean };
   open_without_token: boolean;
+  /** Agents sign in with their own tokens (docs/agent-sign-in.md). */
+  agent_sign_in?: boolean;
   tools: AgentTool[];
 };
 

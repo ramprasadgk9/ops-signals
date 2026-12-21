@@ -104,7 +104,7 @@ def require_api_token(
             refusal = rest_refusal(access, request.method, request.url.path)
             if access.client_id:
                 (logger.info if refusal is None else logger.warning)(
-                    "Agent %s (%s) %s %s %s", access.client_id, access.client_name, "called" if refusal is None else "was refused", request.method, request.url.path
+                    "Agent %s (%r) %s %s %r", access.client_id, access.client_name, "called" if refusal is None else "was refused", request.method, request.url.path
                 )
             if refusal is None:
                 return
