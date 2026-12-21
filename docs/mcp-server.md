@@ -84,6 +84,28 @@ stdio server and no extra process to run.
    }
    ```
 
+### Claude Code says "Needs authentication"
+
+Claude Code shows "Needs authentication" when Ops Signals was added without a token. Paste one:
+Ops Signals has no browser login, so `claude mcp login` can't finish and reports a missing
+`authorization_endpoint`, or a `404` when agent sign-in is off. Remove the server and add it again
+with the header:
+
+```bash
+claude mcp remove ops-signals
+claude mcp add --transport http ops-signals https://ops.example.com/mcp --header "Authorization: Bearer <token>"
+```
+
+Which way to connect depends on who uses the agent:
+
+| Who connects | How |
+| --- | --- |
+| A person, from Claude Code or another client that would open a browser to log in | Paste `OPS_SIGNALS_MCP_TOKEN` in the `Authorization` header, as above. It doesn't expire |
+| An agent that runs on its own, such as a bot or an orchestrator | It [registers itself](#let-agents-register-themselves) and gets its own tokens |
+
+An access token from `/oauth/token` works in that header too, but only until it expires (1 hour by
+default), and the client can't renew it.
+
 ### Let agents register themselves
 
 Instead of handing out these tokens, you can let agents add Ops Signals by themselves: they read
@@ -117,12 +139,13 @@ In Kubernetes, put the tokens in a Secret and pass them with `backend.extraEnv` 
 | `OPS_SIGNALS_MCP_WRITE_TOKEN` or `OPS_SIGNALS_API_TOKEN` | every tool, as `mcp-write` |
 | `OPS_SIGNALS_MCP_TOKEN` | the read-only tools, as `mcp` |
 | an access token from `/oauth/token` ([agent sign-in](agent-sign-in.md)) | the tools of the scopes it holds |
-| none, while none of the three is set | the read-only tools (a trusted network only) |
+| none, while no MCP or API token is set and agent sign-in is off | the read-only tools (a trusted network only) |
 
 - Write tools always need a token. A read-only token can't see them in `tools/list`, and calling
   one is refused with an error that says it needs a write token.
 - A missing or wrong token gets `401` with `WWW-Authenticate: Bearer`. With agent sign-in on, the
-  header also names `resource_metadata`, where an MCP client finds how to get a token.
+  header also names `resource_metadata`, where an agent that signs in with client credentials finds
+  how to get a token.
 - An MCP token opens `/mcp` and the same tools' REST routes under `/api/mcp/` (the read-only token
   their `GET` routes, the write token all of them), not the rest of the API. Give agents MCP tokens
   rather than the API token, so you can change one without signing out the web UI.

@@ -18,6 +18,25 @@ It uses published standards, so an agent that speaks them needs no Ops Signals-s
 The MCP tokens from the environment (`OPS_SIGNALS_MCP_TOKEN`, `OPS_SIGNALS_MCP_WRITE_TOKEN`, see
 [mcp-server.md](mcp-server.md#connect-a-remote-agent-over-http)) keep working alongside it.
 
+Agent sign-in is for agents that run on their own (the OAuth client credentials grant). There is no
+browser login: a person using Claude Code or a similar client
+[pastes an MCP token](mcp-server.md#claude-code-says-needs-authentication) instead.
+
+The official MCP Python SDK does steps 1 and 3 itself once the agent has registered. Pass
+`issuer` as your `OPS_SIGNALS_PUBLIC_URL`:
+
+```python
+from mcp.client.oauth import ClientCredentialsAuth
+
+auth = ClientCredentialsAuth(
+    "https://ops.example.com/mcp",
+    issuer="https://ops.example.com",
+    client_id="agt_...",
+    client_secret="sec_...",
+    scopes=["findings:read", "cases:read"],
+)
+```
+
 ## Turn agent sign-in on
 
 Agent sign-in is on once the backend has a key to sign access tokens with. Make an EC P-256 private
@@ -29,7 +48,8 @@ export OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)"
 ```
 
 In Kubernetes, put the PEM in a Secret and pass it with `backend.extraEnv` (`secretKeyRef`). Every
-backend pod must have the same key. A value with `\n` in place of line breaks works too.
+backend pod must have the same key. A value with `\n` in place of line breaks works too, which is how
+to write it in the `.env` file of the packaged Docker Compose deployment.
 
 Also set `OPS_SIGNALS_PUBLIC_URL` to the address agents use, such as `https://ops.example.com`.
 Tokens name that address, and a token is accepted only at the address it was issued for.
@@ -38,9 +58,13 @@ Tokens name that address, and a token is accepted only at the address it was iss
 | --- | --- | --- |
 | `OPS_SIGNALS_OAUTH_SIGNING_KEY` | unset (sign-in off) | The PEM private key access tokens are signed with |
 | `OPS_SIGNALS_AGENT_REGISTRATION` | `auto` | `auto`: the read scopes at once, the rest waits for an Admin. `pending`: everything waits for an Admin. `off`: no new registrations |
-| `OPS_SIGNALS_AGENT_MAX_SCOPES` | every scope | Comma-separated cap on what any agent can hold, for example `findings:read,cases:read` |
+| `OPS_SIGNALS_AGENT_MAX_SCOPES` | every scope | Comma-separated cap on what any agent can hold, for example `findings:read,cases:read`. Lowering it also limits agents already registered; raising it gives back what they were granted |
 | `OPS_SIGNALS_AGENT_TOKEN_MINUTES` | `60` | How long an access token lasts (5 to 1440) |
+| `OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR` | `20` | How many new agents can register in an hour, for the whole install. More get `429`; agents already registered are not affected |
 | `OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI` | `false` | Lets a `jwks_uri` be `http` or on a private address; for local testing only |
+
+With the key set, `/mcp` always needs a valid token, also when no MCP or API token is set: an agent
+whose token expired gets a `401` and signs in again.
 
 Without the key, the server card is still served, and the OAuth addresses answer `404`.
 
@@ -197,16 +221,20 @@ level.
 Nothing outside Ops Signals: registered clients and used `jti` values are kept in Postgres (tables
 `agent_clients` and `agent_assertion_uses`, created at startup), and tokens are signed with the key
 you set. The only outbound call is fetching an agent's `jwks_uri`, cached for 5 minutes; agents that
-send `jwks` inline need none.
+send `jwks` inline need none. That address must answer within 5 seconds. After a failure, Ops Signals
+waits a minute before it asks again.
 
 ## Good to know
 
 - With no API token set, the API is open, and so is approving agents. Set `OPS_SIGNALS_API_TOKEN`
   before you let agents register.
 - `/oauth/register` is open to anyone who can reach it. The policy decides what a new registration
-  gets: under `auto`, only reading. Use `pending` or `off` where that's too much.
+  gets: under `auto`, only reading. Use `pending` or `off` where that's too much. On the public
+  internet, set `off` once your agents are registered: someone else could use up the hour's new
+  registrations.
 - Through the web UI's address, the agent routes (`/mcp`, `/oauth/`, `/.well-known/`, `/api/mcp/`
   and `/api/agents/worker`) pass the agent's own token through, so each agent gets only its scopes.
   The web UI's nginx adds its API token only to the other `/api/` routes, which the web UI uses.
-- Not built yet: exchanging a company identity provider's token for an Ops Signals token, per-task
-  tokens limited to some services, event webhooks, and the A2A protocol.
+- Not built yet: a browser login where a person approves an agent, exchanging a company identity
+  provider's token for an Ops Signals token, per-task tokens limited to some services, event
+  webhooks, and the A2A protocol.
