@@ -221,3 +221,60 @@ def test_the_rest_case_routes_under_api_mcp_work(client: TestClient) -> None:
     assert rca.status_code == 200, rca.text
     resolved = client.patch(f"/api/mcp/cases/{case_id}/resolution", json={"outcome_status": "resolved", "outcome_summary": "Raised the pool size", "learning_outcome_status": "confirmed"})
     assert resolved.status_code == 200, resolved.text
+
+
+def test_every_listed_tool_is_implemented(client: TestClient) -> None:
+    """A tool in the list with no code behind it answered 'Unknown tool' to every agent that tried it.
+    Called without arguments, a tool may refuse them or lack a service, but it must be known."""
+    for name in sorted(ALL_TOOLS):
+        answer = json.dumps(_call_as_writer(name, {}))
+        assert "Unknown tool" not in answer, name
+
+
+def _call_as_writer(name: str, arguments: dict) -> dict:
+    from backend.app.api import mcp_http
+
+    return mcp_http.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}, "write")
+
+
+def test_assistant_knowledge_status_answers_as_over_rest(client: TestClient, monkeypatch) -> None:
+    from backend.app.api import assistant as assistant_module
+    from backend.app.assistant.knowledge_bootstrap import ApplicationKnowledgeStatus
+
+    status = ApplicationKnowledgeStatus(collection_name="docs", collection_exists=True, vector_count=12, required_documents_present=True, document_count=3)
+    monkeypatch.setitem(assistant_module._services, "knowledge_bootstrap", type("Bootstrap", (), {"get_status": lambda self: status})())
+    result = _call(client, "assistant_knowledge_status", {})["result"]
+    assert result["isError"] is False
+    over_mcp = json.loads(result["content"][0]["text"])
+    assert (over_mcp["vector_count"], over_mcp["document_count"]) == (12, 3)
+    assert over_mcp == client.get("/api/mcp/assistant/knowledge/status").json()
+
+
+def _memory_with_one_case(monkeypatch, case_id: int, score: float) -> None:
+    from types import SimpleNamespace
+
+    from backend.app.api import memory as memory_module
+    from backend.app.config import MemoryConfig
+
+    hit = {"score": score, "payload": {"case_id": case_id, "service": "checkout-service", "metric_name": "latency", "category": "anomaly"}}
+    store = SimpleNamespace(search=lambda **_kwargs: [hit])
+    service = SimpleNamespace(vector_store=store, _build_filters=lambda *_args: None)
+    monkeypatch.setitem(memory_module._services, "config", MemoryConfig(enabled=True))
+    monkeypatch.setitem(memory_module._services, "similarity_service", service)
+    monkeypatch.setitem(memory_module._services, "embedder", SimpleNamespace(encode=lambda _text: [0.0]))
+
+
+def test_memory_chat_gives_the_answer_the_rest_route_gives(client: TestClient, monkeypatch) -> None:
+    """It used to answer 'MCP server implemented; use the HTTP routes', marked as a success."""
+    case_id = client.post(f"/api/cases/findings/{_create_finding()}/create").json()["case_id"]
+    _memory_with_one_case(monkeypatch, case_id, 0.81)
+    question = {"message": "Have we seen this latency spike before?"}
+    result = _call_as_writer("memory_chat", question)["result"]
+    assert result["isError"] is False, result
+    over_mcp = json.loads(result["content"][0]["text"])
+    over_rest = client.post("/api/mcp/memory/chat", json=question).json()
+    assert f"case #{case_id}" in over_mcp["answer"]
+    for field in ("answer", "limitations", "suggested_questions", "sources"):
+        assert over_mcp[field] == over_rest[field], field
+    refused = _call_as_writer("memory_chat", {"message": "   "})["result"]
+    assert refused["isError"] is True and "empty" in refused["content"][0]["text"]

@@ -174,7 +174,8 @@ async def _try_rest(payload: AgentTryRequest, request: Request) -> tuple[AgentRe
     # token stands in for the agent's (a read agent only gets this far with a GET route).
     api_token = get_security_config().api_token
     headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
-    transport = httpx.ASGITransport(app=request.app)
+    # A route that fails answers 500, as an agent sees it; without this its error is raised here instead.
+    transport = httpx.ASGITransport(app=request.app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://ops-signals.internal", timeout=60) as client:
         response = await client.request(sent.method, sent.path, json=sent.body if sent.body is not None else None, headers=headers)
     try:

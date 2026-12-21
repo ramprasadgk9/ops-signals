@@ -130,3 +130,15 @@ def test_only_admins_may_try(client: TestClient, monkeypatch) -> None:
     assert client.post("/api/agents/try", json=body, headers=as_role("Editor")).status_code == 403
     assert client.get("/api/agents/status", headers=as_role("Viewer")).status_code == 403
     assert client.post("/api/agents/try", json=body, headers=as_role("Admin")).status_code == 200
+
+
+def test_a_route_that_fails_shows_the_500_an_agent_gets(client: TestClient, monkeypatch) -> None:
+    """The route's own error used to escape and fail Try it itself, with no request or answer to show."""
+    def fails(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr("backend.app.api.mcp.QuestionRouter", fails)
+    result = _try(client, "rest", "write", "question_answer", {"question_id": "what_changed", "service": "checkout-service", "metric_name": "latency", "analysis_run_id": "1"})
+    assert result["status"] == 500
+    assert result["request"]["path"] == "/api/mcp/questions/answer"
+    assert result["response"]

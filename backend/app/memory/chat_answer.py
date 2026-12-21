@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from backend.app.memory.schemas import MemoryChatSource
+from uuid import UUID, uuid4
+
+from backend.app.memory.schemas import MemoryChatResponse, MemoryChatSource
 from backend.app.memory.similarity_service import STRONG_MATCH_SCORE
 
 
@@ -32,3 +34,25 @@ def chat_answer_lines(sources: list[MemoryChatSource]) -> list[str]:
         lines.append("The match contains useful operational context, but no RCA or outcome summary yet.")
     lines.append("Use the source cases below to inspect the evidence before treating this as a final conclusion.")
     return lines
+
+
+def memory_chat_response(sources: list[MemoryChatSource], conversation_id: UUID | None, about_a_case: bool) -> MemoryChatResponse:
+    """The whole chat answer for these sources, the same over MCP and its REST route."""
+    suggested_questions = [
+        "Have we seen this before?",
+        "What changed in the most similar case?",
+        "Show the RCA for the closest match.",
+    ]
+    if about_a_case:
+        suggested_questions.insert(0, "What changed compared with this case?")
+    return MemoryChatResponse(
+        conversation_id=conversation_id or uuid4(),
+        answer="\n".join(chat_answer_lines(sources)),
+        limitations=[
+            "Answers are grounded in retrieved case memory, not direct root-cause proof.",
+            "Chat does not change systems or perform remediation.",
+            "Results depend on the quality of indexed case summaries and metadata.",
+        ],
+        suggested_questions=suggested_questions[:4],
+        sources=sources,
+    )
