@@ -136,14 +136,8 @@ def _to_case_out(case: OperationalCaseEntity) -> CaseOut:
     )
 
 
-@router.get("", response_model=list[CaseOut])
-def list_cases(
-    service: str | None = None,
-    metric_name: str | None = None,
-    limit: int = 25,
-    db: Session = Depends(get_db),
-) -> list[CaseOut]:
-    capped_limit = max(1, min(limit, 200))
+def list_case_rows(db: Session, *, service: str | None = None, metric_name: str | None = None, limit: int = 25) -> list[OperationalCaseEntity]:
+    """Newest cases first, filtered by service and metric. Shared by the REST, HTTP MCP and stdio MCP lists."""
     # Filter in SQL, before the limit: filtering the newest N afterwards dropped a service's
     # older cases whenever other services had N newer ones.
     query = select(OperationalCaseEntity)
@@ -151,10 +145,18 @@ def list_cases(
         query = query.where(OperationalCaseEntity.finding_snapshot["service"].as_string() == service)
     if metric_name:
         query = query.where(OperationalCaseEntity.finding_snapshot["metric_name"].as_string() == metric_name)
-    cases = db.execute(
-        query.order_by(OperationalCaseEntity.updated_at.desc()).limit(capped_limit)
-    ).scalars().all()
-    return [_to_case_out(case) for case in cases]
+    capped_limit = max(1, min(limit, 200))
+    return list(db.execute(query.order_by(OperationalCaseEntity.updated_at.desc()).limit(capped_limit)).scalars().all())
+
+
+@router.get("", response_model=list[CaseOut])
+def list_cases(
+    service: str | None = None,
+    metric_name: str | None = None,
+    limit: int = 25,
+    db: Session = Depends(get_db),
+) -> list[CaseOut]:
+    return [_to_case_out(case) for case in list_case_rows(db, service=service, metric_name=metric_name, limit=limit)]
 
 
 @router.get("/{case_id}", response_model=CaseOut)

@@ -273,6 +273,26 @@ def test_private_key_jwt_gets_a_token_that_opens_only_its_scopes(client: TestCli
     assert wide.status_code == 400 and wide.json()["error"] == "invalid_scope"
 
 
+def test_operational_status_needs_findings_read_over_mcp_and_rest(client: TestClient, tokens) -> None:
+    agent = Agent()
+    _register(client, agent)
+    token = _access_token(client, agent, scope="findings:read")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    answer = _rpc(client, "tools/call", {"name": "operational_status", "arguments": {"window": "24h"}}, token).json()
+    assert "error" not in answer, answer
+    assert json.loads(answer["result"]["content"][0]["text"])["window"] == "24h"
+    rest = client.get("/api/mcp/overview/summary", params={"window": "6h"}, headers=headers)
+    assert rest.status_code == 200 and rest.json()["window"] == "6h"
+    assert client.get("/api/mcp/overview/summary", params={"window": "48h"}, headers=headers).status_code == 422
+
+    cases_only = _access_token(client, agent, scope="cases:read")
+    refused = _rpc(client, "tools/call", {"name": "operational_status", "arguments": {}}, cases_only).json()
+    assert "operational_status needs the findings:read scope" in refused["error"]["message"]
+    rest_refused = client.get("/api/mcp/overview/summary", headers={"Authorization": f"Bearer {cases_only}"})
+    assert rest_refused.status_code == 403 and "findings:read scope" in rest_refused.json()["detail"]
+
+
 @pytest.mark.parametrize(
     ("assertion_changes", "says"),
     [

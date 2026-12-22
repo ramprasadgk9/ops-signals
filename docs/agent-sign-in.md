@@ -95,7 +95,7 @@ the key, the demo works as before, with sign-in off.
 
 | Scope | Tools it opens |
 | --- | --- |
-| `findings:read` | `health`, `services`, `service_metrics`, `findings`, `finding`, `analysis_runs`, `analysis_run` |
+| `findings:read` | `health`, `operational_status`, `services`, `service_metrics`, `findings`, `finding`, `analysis_runs`, `analysis_run` |
 | `cases:read` | `cases`, `case`, `similar_cases`, `memory_status`, `assistant_knowledge_status` |
 | `ask` | `question_answer`, `assistant_chat`, `memory_chat`, `analyzer_recommendation` (may use the configured AI) |
 | `cases:write` | `create_case_from_finding`, `update_investigation`, `update_rca`, `update_resolution`, `index_case_memory` |

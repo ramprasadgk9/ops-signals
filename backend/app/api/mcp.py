@@ -7,10 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import inspect, select, distinct, text
 from sqlalchemy.orm import Session
 
-from backend.app.api.cases import _to_case_out
+from backend.app.api.cases import _to_case_out, list_case_rows
 from backend.app.api.errors import memory_error, memory_not_ready
 from backend.app.api.memory import get_memory_config, get_memory_indexer
 from backend.app.api.findings import _to_finding_out
+from backend.app.api.overview import OPERATIONAL_STATUS_WINDOWS, OverviewSummaryOut, Window, get_overview_summary
 from backend.app.config import MemoryConfig
 from backend.app.identity import Actor, current_actor
 from backend.app.memory.indexer import CaseMemoryIndexer
@@ -38,6 +39,7 @@ _recommendation_service = MetricAnalyzerRecommendationService()
 
 _READ_ONLY_TOOLS = {
     "health",
+    "operational_status",
     "services",
     "service_metrics",
     "findings",
@@ -53,6 +55,18 @@ _READ_ONLY_TOOLS = {
 
 _TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "health": {"type": "object", "properties": {}, "additionalProperties": False},
+    "operational_status": {
+        "type": "object",
+        "properties": {
+            "window": {
+                "type": "string",
+                "enum": list(OPERATIONAL_STATUS_WINDOWS),
+                "default": "24h",
+                "description": "How far back to look: the last 6 hours, 24 hours or 7 days.",
+            }
+        },
+        "additionalProperties": False,
+    },
     "services": {"type": "object", "properties": {}, "additionalProperties": False},
     "service_metrics": {
         "type": "object",
@@ -249,6 +263,17 @@ def list_tools() -> list[dict[str, Any]]:
             "inputSchema": _TOOL_SCHEMAS["health"],
         },
         {
+            "name": "operational_status",
+            "method": "GET",
+            "path": "/api/overview/summary",
+            "kind": "read",
+            "description": (
+                "Operational status over a recent window: problems still active and how many need attention, "
+                "open cases, services affected, severity trend by hour (by day for 7d) and problems by category."
+            ),
+            "inputSchema": _TOOL_SCHEMAS["operational_status"],
+        },
+        {
             "name": "services",
             "method": "GET",
             "path": "/api/services",
@@ -415,6 +440,12 @@ def list_read_only_tools() -> list[dict[str, Any]]:
     return [tool for tool in list_tools() if tool["name"] in _READ_ONLY_TOOLS]
 
 
+@router.get("/overview/summary", response_model=OverviewSummaryOut)
+def operational_status(window: Window = Query(default="24h"), db: Session = Depends(get_db)) -> OverviewSummaryOut:
+    """The operational_status tool over REST: the same answer as GET /api/overview/summary."""
+    return get_overview_summary(window=window, db=db)
+
+
 @router.get("/services")
 def list_services(db: Session = Depends(get_db)) -> list[str]:
     rows = db.execute(select(distinct(NormalizedPoint.service))).all()
@@ -463,17 +494,7 @@ def get_finding(finding_id: int, db: Session = Depends(get_db)) -> Any:
 
 @router.get("/cases")
 def list_cases(service: str | None = None, metric_name: str | None = None, limit: int = 25, db: Session = Depends(get_db)) -> list[Any]:
-    capped_limit = max(1, min(limit, 200))
-    cases = db.execute(select(OperationalCaseEntity).order_by(OperationalCaseEntity.updated_at.desc()).limit(capped_limit)).scalars().all()
-    filtered: list[OperationalCaseEntity] = []
-    for case in cases:
-        snapshot = case.finding_snapshot or {}
-        if service and snapshot.get("service") != service:
-            continue
-        if metric_name and snapshot.get("metric_name") != metric_name:
-            continue
-        filtered.append(case)
-    return [_to_case_out(case) for case in filtered]
+    return [_to_case_out(case) for case in list_case_rows(db, service=service, metric_name=metric_name, limit=limit)]
 
 
 @router.get("/cases/{case_id}")
