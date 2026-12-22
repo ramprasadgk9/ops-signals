@@ -7,8 +7,9 @@ from typing import Any
 
 from sqlalchemy import distinct, inspect, select, text
 
-from backend.app.api.cases import _to_case_out
+from backend.app.api.cases import _to_case_out, list_case_rows
 from backend.app.api.findings import _to_finding_out
+from backend.app.api.overview import OPERATIONAL_STATUS_WINDOWS, get_overview_summary
 from backend.app.api.mcp import list_tools as list_http_tools
 from backend.app.api.mcp import list_read_only_tools as list_read_only_http_tools
 from backend.app.api.mcp import _recommendation_service
@@ -128,6 +129,11 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
     try:
         if name == "health":
             return {"status": "ok", "database": "ok"} if database_reachable() else {"status": "degraded", "database": "unavailable"}
+        if name == "operational_status":
+            window = arguments.get("window") or "24h"
+            if window not in OPERATIONAL_STATUS_WINDOWS:
+                raise ValueError(f"window must be one of {', '.join(OPERATIONAL_STATUS_WINDOWS)}, got {window!r}")
+            return get_overview_summary(window=window, db=db).model_dump()
         if name == "services":
             rows = db.execute(select(distinct(NormalizedPoint.service))).all()
             return [row[0] for row in rows if row[0]]
@@ -147,7 +153,7 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
                 raise ValueError("finding not found")
             return _to_finding_out(row).model_dump()
         if name == "cases":
-            cases = db.execute(select(OperationalCaseEntity).order_by(OperationalCaseEntity.updated_at.desc()).limit(min(max(arguments.get("limit", 25), 1), 200))).scalars().all()
+            cases = list_case_rows(db, service=arguments.get("service"), metric_name=arguments.get("metric_name"), limit=arguments.get("limit", 25))
             return [_to_case_out(case).model_dump() for case in cases]
         if name == "case":
             case = db.execute(select(OperationalCaseEntity).where(OperationalCaseEntity.id == arguments["case_id"])).scalar_one_or_none()

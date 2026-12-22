@@ -28,6 +28,7 @@ SCOPE_DESCRIPTIONS = {
 
 TOOL_SCOPES: dict[str, str] = {
     "health": FINDINGS_READ,
+    "operational_status": FINDINGS_READ,
     "services": FINDINGS_READ,
     "service_metrics": FINDINGS_READ,
     "findings": FINDINGS_READ,

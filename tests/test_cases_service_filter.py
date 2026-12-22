@@ -79,3 +79,44 @@ def test_service_and_metric_filters_combine_and_keep_newest_first(db: Session) -
 def test_postgres_query_filters_on_the_snapshot_text() -> None:
     query = select(OperationalCaseEntity).where(OperationalCaseEntity.finding_snapshot["service"].as_string() == "payments-api")
     assert "finding_snapshot ->> " in str(query.compile(dialect=postgresql.dialect()))
+
+
+def _mcp_client(db: Session) -> TestClient:
+    from backend.app.api.mcp import router as mcp_router
+
+    app = FastAPI()
+    app.include_router(mcp_router)
+    app.dependency_overrides[get_db] = lambda: db
+    return TestClient(app)
+
+
+def test_http_mcp_cases_filters_before_the_limit(db: Session) -> None:
+    db.add_all([_case("checkout-api", "errors", hours) for hours in range(1, 6)] + [_case("payments-api", "latency", 24)])
+    db.commit()
+
+    response = _mcp_client(db).get("/api/mcp/cases", params={"service": "payments-api", "limit": 3})
+
+    assert response.status_code == 200
+    assert [item["finding_snapshot"]["service"] for item in response.json()] == ["payments-api"]
+
+
+def test_stdio_mcp_cases_tool_applies_service_and_metric(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app import mcp_server
+
+    db.add_all([
+        _case("payments-api", "latency", 5),
+        _case("payments-api", "errors", 3),
+        _case("checkout-api", "latency", 2),
+    ])
+    db.commit()
+    monkeypatch.setattr(mcp_server, "_ensure_runtime", lambda: None)
+    def fake_get_db():
+        yield db
+
+    monkeypatch.setattr(mcp_server, "get_db", fake_get_db)
+
+    by_service = mcp_server._call_tool("cases", {"service": "payments-api"})
+    assert sorted(item["case_title"] for item in by_service) == ["payments-api errors", "payments-api latency"]
+    both = mcp_server._call_tool("cases", {"service": "payments-api", "metric_name": "latency"})
+    assert [item["case_title"] for item in both] == ["payments-api latency"]
+    assert len(mcp_server._call_tool("cases", {})) == 3

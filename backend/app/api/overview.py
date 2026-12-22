@@ -22,6 +22,7 @@ from backend.app.services.shift_handoff import MAX_LIMIT, WATCH_LIMIT, Handoff, 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
 
 Window = Literal["6h", "24h", "7d"]
+OPERATIONAL_STATUS_WINDOWS: tuple[str, ...] = ("6h", "24h", "7d")
 SEVERITIES = ("critical", "high", "medium", "low")
 
 

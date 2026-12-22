@@ -16,12 +16,23 @@ The server is part of the existing CLI:
 ./.venv/bin/python -m intelligence.cli mcp-write
 ```
 
-- **`mcp`** (read-only): `health`, `services`, `service_metrics`, `findings`, `finding`, `cases`,
+- **`mcp`** (read-only): `health`, `operational_status`, `services`, `service_metrics`, `findings`, `finding`, `cases`,
   `case`, `analysis_runs`, `analysis_run`, `similar_cases`, `memory_status`,
   `assistant_knowledge_status`.
 - **`mcp-write`**: everything above, plus `create_case_from_finding`, `index_case_memory`,
   `update_investigation`, `update_rca`, `update_resolution`, and the chat and recommendation tools
   (`memory_chat`, `assistant_chat`, `analyzer_recommendation`, `question_answer`).
+
+## Operational status over the last 24 hours
+
+`operational_status` answers "what is the operational status over the last 24 hours?". It returns
+the same numbers as `GET /api/overview/summary` and the Overview page: problems still active and
+how many need attention, open cases, how many services are affected, a severity trend and problems
+by category. `window` is `6h`, `24h` (the default) or `7d`; any other value is refused with an
+error naming the allowed ones.
+
+Over HTTP, an agent calls it at `/mcp` or over REST at `GET /api/mcp/overview/summary?window=24h`.
+Its token needs the `findings:read` scope ([agent sign-in](agent-sign-in.md)).
 
 The tool list comes from `backend/app/api/mcp.py`; the read-only set is `_READ_ONLY_TOOLS` there.
 
