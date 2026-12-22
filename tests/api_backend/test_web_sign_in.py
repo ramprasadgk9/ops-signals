@@ -4,6 +4,7 @@ dev-only OPS_SIGNALS_DEV_USER (backend/app/identity.py, docs/web-ui-sign-in.md).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -126,3 +127,30 @@ def test_the_web_ui_nginx_drops_grafana_identity_headers() -> None:
     config = (Path(__file__).resolve().parents[2] / "docker" / "nginx.web.conf").read_text()
     assert 'proxy_set_header X-Grafana-Context "";' in config
     assert 'proxy_set_header X-Grafana-Id "";' in config
+
+
+def test_the_web_ui_nginx_passes_mcp_on_without_adding_a_token() -> None:
+    # Agents use the web UI's address for /mcp, and to find Ops Signals, register and get tokens, with
+    # their own token (docs/mcp-server.md, docs/agent-sign-in.md).
+    config = (Path(__file__).resolve().parents[2] / "docker" / "nginx.web.conf").read_text()
+    start = config.index("location ~ ^(/mcp")
+    pattern = re.compile(config[start + len("location ~ "): config.index(" {", start)])
+    for path in ("/mcp", "/mcp/server-card", "/oauth/register", "/oauth/register/agt_1", "/oauth/token",
+                 "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
+                 "/.well-known/oauth-protected-resource/mcp", "/.well-known/jwks.json",
+                 "/api/mcp/findings", "/api/mcp/cases/12/rca", "/api/agents/worker"):
+        assert pattern.match(path), path
+    for path in ("/mcpx", "/mcp/other", "/oauth", "/.well-known/other", "/api/findings", "/api/mcpx",
+                 "/api/agents/clients", "/api/agents/try", "/api/agents/worker/x"):
+        assert not pattern.match(path), path
+    regex_block = config[start: config.index("\n  }", start)]
+    assert "rewrite ^ /__agent$uri last;" in regex_block
+    # nginx refuses proxy_pass with a path inside a regex location, so the regex hands off.
+    assert "proxy_pass" not in regex_block
+    start = config.index("location ^~ /__agent/ {")
+    block = config[start: config.index("\n  }", start)]
+    assert "internal;" in block
+    assert "rewrite ^/__agent(.*)$ $1 break;" in block
+    assert "proxy_pass ${OPS_SIGNALS_BACKEND_URL};" in block
+    assert "Authorization" not in block
+    assert 'proxy_set_header X-Grafana-Context "";' in block

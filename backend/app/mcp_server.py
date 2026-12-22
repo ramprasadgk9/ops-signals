@@ -4,7 +4,6 @@ import json
 import sys
 from dataclasses import asdict
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import distinct, inspect, select, text
 
@@ -15,10 +14,12 @@ from backend.app.api.mcp import list_read_only_tools as list_read_only_http_tool
 from backend.app.api.mcp import _recommendation_service
 from backend.app.api.services import database_reachable
 from backend.app.assistant.schemas import AssistantChatRequest
+from backend.app.memory.chat_answer import memory_chat_response
 from backend.app.memory.diversity import leaders_only
 from backend.app.memory.document_builder import CaseDocumentBuilder
 from backend.app.memory.recall_scoring import RecallBoost
-from backend.app.memory.schemas import MemoryChatRequest
+from backend.app.memory.schemas import MemoryChatRequest, MemoryChatSource
+from backend.app.memory.similarity_service import match_strength
 from backend.app.mcp_runtime import initialize_memory_services, load_memory_config
 from backend.app.metric_analyzer_recommendations.api import _analyzer_config
 from backend.app.metric_analyzer_recommendations.schemas import AnalyzerRecommendationOut, MetricProfileOut, MetricSampleOut, RecommendationResponseOut
@@ -42,16 +43,37 @@ _memory_services: dict[str, Any] = {
 }
 
 
+# True inside the running backend (remote MCP over HTTP): the tools then use the backend's own
+# database engine and memory services, and never start their own.
+_bound_to_backend = False
+
+
+def bind_backend_runtime() -> None:
+    """Uses the backend's database engine (already set up by create_app) and the memory services it
+    published (backend/app/main.py _publish_memory_services). Without this, the first tool call would
+    connect to the database and Qdrant named in config.yaml, whatever the backend itself uses."""
+    global _memory_config, _bound_to_backend
+    from backend.app.api import assistant as assistant_module
+    from backend.app.api import memory as memory_module
+
+    _bound_to_backend = True
+    _memory_config = memory_module._services["config"]
+    for key in ("vector_store", "embedder", "indexer", "similarity_service"):
+        _memory_services[key] = memory_module._services[key]
+    _memory_services["assistant"] = assistant_module._services["assistant"]
+    _memory_services["knowledge_bootstrap"] = assistant_module._services["knowledge_bootstrap"]
+
+
 def _ensure_runtime() -> None:
     global _memory_config
-    if _memory_config is not None:
+    if _bound_to_backend or _memory_config is not None:
         return
     init_engine()
     _memory_config = load_memory_config()
 
 
 def _ensure_memory_services() -> None:
-    if _memory_services["assistant"] is not None or not _memory_config or not _memory_config.enabled:
+    if _bound_to_backend or _memory_services["assistant"] is not None or not _memory_config or not _memory_config.enabled:
         return
     (
         _memory_services["vector_store"],
@@ -187,6 +209,8 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
                 raise ValueError("Memory services are not initialized")
             payload = MemoryChatRequest(**arguments)
             question = payload.message.strip()
+            if not question:
+                raise ValueError("Message cannot be empty")
             current_case = None
             if payload.case_id is not None:
                 current_case = db.execute(select(OperationalCaseEntity).where(OperationalCaseEntity.id == payload.case_id)).scalar_one_or_none()
@@ -209,18 +233,25 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
                 if not case_id or case_id not in case_by_id:
                     continue
                 matched_case = case_by_id[case_id]
-                sources.append({
-                    "case_id": matched_case.id,
-                    "title": matched_case.case_title,
-                    "similarity_score": float(result["score"]),
-                    "service": result["payload"].get("service"),
-                    "metric_name": result["payload"].get("metric_name"),
-                    "category": result["payload"].get("category"),
-                    "case_status": matched_case.case_status,
-                    "root_cause_summary": matched_case.root_cause_summary,
-                    "outcome_summary": matched_case.outcome_summary,
-                })
-            return {"conversation_id": str(payload.conversation_id or uuid4()), "answer": "MCP server implemented; use the HTTP routes for full chat payloads.", "limitations": ["Use HTTP routes for now."], "suggested_questions": [], "sources": sources}
+                sources.append(MemoryChatSource(
+                    case_id=matched_case.id,
+                    title=matched_case.case_title,
+                    similarity_score=float(result["score"]),
+                    strength=match_strength(float(result["score"])),
+                    service=result["payload"].get("service"),
+                    metric_name=result["payload"].get("metric_name"),
+                    category=result["payload"].get("category"),
+                    case_status=matched_case.case_status,
+                    root_cause_summary=matched_case.root_cause_summary,
+                    outcome_summary=matched_case.outcome_summary,
+                ))
+            return memory_chat_response(sources, payload.conversation_id, about_a_case=current_case is not None).model_dump(mode="json")
+        if name == "assistant_knowledge_status":
+            _ensure_memory_services()
+            bootstrap = _memory_services["knowledge_bootstrap"]
+            if not bootstrap:
+                raise ValueError("Assistant knowledge bootstrap is not initialized")
+            return asdict(bootstrap.get_status())
         if name == "assistant_chat":
             _ensure_memory_services()
             assistant = _memory_services["assistant"]

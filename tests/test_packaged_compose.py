@@ -53,3 +53,29 @@ def test_sign_in_stays_off_and_the_dev_user_stays_out():
     environment = backend_environment()
     assert environment["OPS_SIGNALS_AUTH_MODE"] == "${OPS_SIGNALS_AUTH_MODE:-none}"
     assert "OPS_SIGNALS_DEV_USER" not in environment
+
+
+AGENT_SETTINGS = [
+    "OPS_SIGNALS_MCP_TOKEN",
+    "OPS_SIGNALS_MCP_WRITE_TOKEN",
+    "OPS_SIGNALS_OAUTH_SIGNING_KEY",
+    "OPS_SIGNALS_AGENT_REGISTRATION",
+    "OPS_SIGNALS_AGENT_MAX_SCOPES",
+    "OPS_SIGNALS_AGENT_TOKEN_MINUTES",
+    "OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR",
+]
+
+
+def test_agent_settings_reach_the_backend_from_dot_env():
+    environment = backend_environment()
+    for name in AGENT_SETTINGS:
+        assert environment.get(name) == f"${{{name}:-}}", f"{name} should come from .env, blank when unset"
+
+
+def test_blank_agent_settings_change_nothing(monkeypatch):
+    from backend.app.config import AgentOAuthConfig, get_agent_oauth_config, get_security_config
+
+    for name in AGENT_SETTINGS:
+        monkeypatch.setenv(name, "")
+    assert get_agent_oauth_config() == AgentOAuthConfig()
+    assert (get_security_config().mcp_token, get_security_config().mcp_write_token) == (None, None)

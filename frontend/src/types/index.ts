@@ -1815,3 +1815,53 @@ export type DemoInfo = {
   ai_model?: string | null;
   samples: DemoSample[];
 };
+
+// GET /api/agents/status: which agent tokens are set (never their values) and every tool an agent can call.
+export type AgentTool = {
+  name: string;
+  description: string;
+  method: string;
+  /** The REST route: under /api/mcp/ when there is one, which an agent's MCP token opens. */
+  path: string;
+  read_only: boolean;
+  input_schema: AgentToolSchema;
+};
+
+export type AgentToolSchema = {
+  type?: string;
+  properties?: Record<string, AgentToolProperty>;
+  required?: string[];
+};
+
+export type AgentToolProperty = {
+  type?: string | string[];
+  enum?: (string | number)[];
+  default?: unknown;
+  description?: string;
+};
+
+export type AgentStatus = {
+  mcp_path: string;
+  /** OPS_SIGNALS_PUBLIC_URL, when set. */
+  public_url: string | null;
+  tokens: { mcp_read: boolean; mcp_write: boolean; api: boolean };
+  open_without_token: boolean;
+  /** Agents sign in with their own tokens (docs/agent-sign-in.md). */
+  agent_sign_in?: boolean;
+  tools: AgentTool[];
+};
+
+export type AgentProtocol = 'mcp' | 'rest';
+export type AgentAccess = 'read' | 'write';
+
+// POST /api/agents/try: one tool call made the way an agent makes it, and what came back.
+export type AgentTryRequest = { protocol: AgentProtocol; act_as: AgentAccess; tool: string; arguments: Record<string, unknown> };
+export type AgentTryResult = {
+  protocol: AgentProtocol;
+  act_as: AgentAccess;
+  tool: string;
+  request: { method: string; path: string; body: unknown };
+  status: number;
+  duration_ms: number;
+  response: unknown;
+};

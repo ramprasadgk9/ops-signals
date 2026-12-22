@@ -159,6 +159,15 @@ services:
       OPS_SIGNALS_DEMO_MODE: ${OPS_SIGNALS_DEMO_MODE:-}
       OPS_SIGNALS_DEMO_RESET_HOURS: ${OPS_SIGNALS_DEMO_RESET_HOURS:-}
       OPS_SIGNALS_DEMO_RUN_YOURSELF_URL: ${OPS_SIGNALS_DEMO_RUN_YOURSELF_URL:-}
+      # Agents over MCP (docs/mcp-server.md) and agent sign-in (docs/agent-sign-in.md), off unless
+      # set, for example OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)" in front of the command.
+      OPS_SIGNALS_MCP_TOKEN: ${OPS_SIGNALS_MCP_TOKEN:-}
+      OPS_SIGNALS_MCP_WRITE_TOKEN: ${OPS_SIGNALS_MCP_WRITE_TOKEN:-}
+      OPS_SIGNALS_OAUTH_SIGNING_KEY: ${OPS_SIGNALS_OAUTH_SIGNING_KEY:-}
+      OPS_SIGNALS_AGENT_REGISTRATION: ${OPS_SIGNALS_AGENT_REGISTRATION:-}
+      OPS_SIGNALS_AGENT_MAX_SCOPES: ${OPS_SIGNALS_AGENT_MAX_SCOPES:-}
+      OPS_SIGNALS_AGENT_TOKEN_MINUTES: ${OPS_SIGNALS_AGENT_TOKEN_MINUTES:-}
+      OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR: ${OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR:-}
     # So a model server on your machine (e.g. Ollama) is reachable as host.docker.internal on Linux
     # too; Docker Desktop already provides it.
     extra_hosts:

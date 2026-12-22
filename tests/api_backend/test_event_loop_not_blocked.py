@@ -202,3 +202,26 @@ def test_csv_runs_started_together_still_run_one_at_a_time(app) -> None:
 
     assert most_at_once == 1
     assert health_seconds < HEALTH_LIMIT_SECONDS
+
+
+def test_slow_agent_registration_and_sign_in_do_not_block_other_requests(app) -> None:
+    """Both can wait on DNS or an agent's own key server (docs/agent-sign-in.md)."""
+
+    async def register(client):
+        await client.post("/oauth/register", json={"client_name": "agent1"})
+
+    async def token(client):
+        await client.post("/oauth/token", data={"grant_type": "client_credentials"})
+
+    with patch("backend.app.api.oauth.agent_oauth.register", side_effect=_slow({})):
+        _assert_not_blocked(*asyncio.run(_health_latency_during(app, register)))
+    with patch("backend.app.api.oauth.agent_oauth.issue_token", side_effect=_slow({})):
+        _assert_not_blocked(*asyncio.run(_health_latency_during(app, token)))
+
+
+def test_a_slow_agent_token_check_does_not_block_other_requests(app) -> None:
+    async def call(client):
+        await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers={"Authorization": "Bearer x"})
+
+    with patch("backend.app.api.mcp_http.mcp_token_access", side_effect=_slow(None)):
+        _assert_not_blocked(*asyncio.run(_health_latency_during(app, call)))

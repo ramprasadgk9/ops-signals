@@ -26,10 +26,31 @@ export default defineConfig({
   server: {
     port: Number(process.env.VITE_FRONTEND_PORT ?? 5174),
     proxy: {
+      // Agent REST routes, as in the web image's nginx: the agent's own token passes through, none is
+      // added, so an agent gets only its own scopes. Listed before /api so they match first.
+      '^/api/(mcp/|agents/worker$)': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
       '/api': {
         target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
         changeOrigin: true,
         ...(devProxyToken ? { headers: { Authorization: `Bearer ${devProxyToken}` } } : {}),
+      },
+      // Remote MCP for agents, at the web UI's address as in the web image's nginx: the agent's own
+      // token passes through, none is added.
+      '/mcp': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
+      // How agents find Ops Signals, register and get tokens (docs/agent-sign-in.md).
+      '/oauth': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
+      },
+      '/.well-known': {
+        target: `http://localhost:${process.env.VITE_API_PORT ?? '8000'}`,
+        changeOrigin: true,
       },
     },
   },

@@ -28,6 +28,34 @@ spec:
                 name: {{ include "ops-signals.fullname" $ }}-backend
                 port:
                   number: {{ $.Values.backend.service.port }}
+          - path: /mcp
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" $ }}-backend
+                port:
+                  number: {{ $.Values.backend.service.port }}
+          - path: /mcp/server-card
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" $ }}-backend
+                port:
+                  number: {{ $.Values.backend.service.port }}
+          - path: /oauth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" $ }}-backend
+                port:
+                  number: {{ $.Values.backend.service.port }}
+          - path: /.well-known
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" $ }}-backend
+                port:
+                  number: {{ $.Values.backend.service.port }}
           - path: /
             pathType: Prefix
             backend:
@@ -41,6 +69,34 @@ spec:
       http:
         paths:
           - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" . }}-backend
+                port:
+                  number: {{ .Values.backend.service.port }}
+          - path: /mcp
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" . }}-backend
+                port:
+                  number: {{ .Values.backend.service.port }}
+          - path: /mcp/server-card
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" . }}-backend
+                port:
+                  number: {{ .Values.backend.service.port }}
+          - path: /oauth
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "ops-signals.fullname" . }}-backend
+                port:
+                  number: {{ .Values.backend.service.port }}
+          - path: /.well-known
             pathType: Prefix
             backend:
               service:

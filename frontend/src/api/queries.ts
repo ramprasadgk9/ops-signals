@@ -54,6 +54,9 @@ import type {
   QuestionAnswer,
   Signal,
   SlackStatus,
+  AgentStatus,
+  AgentTryRequest,
+  AgentTryResult,
   TimeseriesPoint,
   OverviewSummaryResponse,
   ShiftHandoff,
@@ -135,6 +138,8 @@ const SIGNAL_RUNS_PER_REQUEST = 100;
 export const api = {
   health: () => getHealth(),
   slackStatus: () => getJson<SlackStatus>('/api/notifications/slack'),
+  agentStatus: () => getJson<AgentStatus>('/api/agents/status'),
+  tryAgentCall: (body: AgentTryRequest) => postJson<AgentTryRequest, AgentTryResult>('/api/agents/try', body),
   otlpStatus: () => getJson<OtlpStatus>('/api/otlp/status'),
   ingestionStatus: () => getJson<IngestionStatus>('/api/ingestion/status'),
   setupCheck: () => getJson<SetupCheckResult>('/api/setup/check'),

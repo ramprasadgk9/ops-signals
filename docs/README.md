@@ -80,8 +80,11 @@ How the pieces fit together, what talks to what, and why the two storage layers 
   deploys are avoided.
 - [`finding-metrics.md`](finding-metrics.md) - active findings on `GET /api/metrics`, so alert rules,
   Alertmanager routes and dashboards can use them; scrape config and example alert rules.
-- [`mcp-server.md`](mcp-server.md) - the MCP server over stdio: read-only and write modes, the
-  tools each exposes, testing it, and client configuration.
+- [`agent-sign-in.md`](agent-sign-in.md) - agents find Ops Signals (server card, OAuth metadata),
+  register themselves at `/oauth/register` and get 1-hour access tokens with scopes.
+- [`mcp-server.md`](mcp-server.md) - the MCP server over stdio and over HTTP (`/mcp`, for remote
+  agents with a bearer token): read-only and write modes, the tools each exposes, testing it, and
+  client configuration.
 
 **External integration**: if you're plugging Ops Signals into your own alerting or automation, the
 consumer surface is `POST /api/integrations/alertmanager` (enrich alerts as they fire - see

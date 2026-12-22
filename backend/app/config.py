@@ -595,6 +595,10 @@ class SecurityConfig(BaseModel):
     """
 
     api_token: str | None = None
+    # Remote MCP over HTTP (POST /mcp, docs/mcp-server.md): mcp_token lets an agent use the read-only
+    # tools, mcp_write_token every tool. The API token also works, as a write token.
+    mcp_token: str | None = None
+    mcp_write_token: str | None = None
     enable_testing_api: bool = False
     allow_file_writes: bool = False
     cors_origins: list[str] = Field(default_factory=lambda: list(DEFAULT_CORS_ORIGINS))
@@ -603,6 +607,8 @@ class SecurityConfig(BaseModel):
 def get_security_config() -> SecurityConfig:
     config = SecurityConfig(
         api_token=_env("OPS_SIGNALS_API_TOKEN"),
+        mcp_token=_env("OPS_SIGNALS_MCP_TOKEN"),
+        mcp_write_token=_env("OPS_SIGNALS_MCP_WRITE_TOKEN"),
         enable_testing_api=_parse_bool(_env("OPS_SIGNALS_ENABLE_TESTING_API"), False),
         allow_file_writes=_parse_bool(_env("OPS_SIGNALS_ALLOW_FILE_WRITES"), False),
     )
@@ -610,6 +616,49 @@ def get_security_config() -> SecurityConfig:
     if origins is not None:
         config.cors_origins = origins
     return config
+
+
+class AgentOAuthConfig(BaseModel):
+    """Agents that register themselves and get short-lived tokens (docs/agent-sign-in.md).
+
+    Off until signing_key is set: the private key (PEM, EC P-256) Ops Signals signs access tokens
+    with. registration says what a new registration gets: "auto" grants the read scopes at once and
+    leaves the rest for an Admin, "pending" leaves everything for an Admin, "off" turns registration
+    off. max_scopes caps what any agent can hold, also one registered before the cap was set.
+    registrations_per_hour limits new clients for the whole install.
+    """
+
+    signing_key: str | None = None
+    registration: str = "auto"
+    max_scopes: list[str] | None = None
+    token_minutes: int = 60
+    registrations_per_hour: int = 20
+    # Lets a registration's jwks_uri point at a private or loopback address (local testing only).
+    allow_private_jwks_uri: bool = False
+
+
+AGENT_REGISTRATION_POLICIES = {"auto", "pending", "off"}
+
+
+def get_agent_oauth_config() -> AgentOAuthConfig:
+    key = (_env("OPS_SIGNALS_OAUTH_SIGNING_KEY") or "").strip()
+    policy = (_env("OPS_SIGNALS_AGENT_REGISTRATION") or "auto").strip().lower()
+    try:
+        minutes = int(_env("OPS_SIGNALS_AGENT_TOKEN_MINUTES") or 60)
+    except ValueError:
+        minutes = 60
+    try:
+        per_hour = int(_env("OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR") or 20)
+    except ValueError:
+        per_hour = 20
+    return AgentOAuthConfig(
+        signing_key=key.replace("\\n", "\n") or None,
+        registration=policy if policy in AGENT_REGISTRATION_POLICIES else "off",
+        max_scopes=_parse_list(_env("OPS_SIGNALS_AGENT_MAX_SCOPES")),
+        token_minutes=minutes if 5 <= minutes <= 24 * 60 else 60,
+        registrations_per_hour=per_hour if 1 <= per_hour <= 10_000 else 20,
+        allow_private_jwks_uri=_parse_bool(_env("OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI"), False),
+    )
 
 
 class AuthConfig(BaseModel):

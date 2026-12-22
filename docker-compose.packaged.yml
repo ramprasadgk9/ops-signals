@@ -45,6 +45,15 @@ services:
       OPS_SIGNALS_PROMETHEUS_URL: ${OPS_SIGNALS_PROMETHEUS_URL:-http://prometheus:9090}
       # See docs/security-model.md. Without a token the API is open to anyone who can reach port 8000.
       OPS_SIGNALS_API_TOKEN: ${OPS_SIGNALS_API_TOKEN:-}
+      # Agents over MCP (docs/mcp-server.md) and agent sign-in (docs/agent-sign-in.md), off unless set in
+      # .env. Write the signing key on one line there, with \n for its line breaks.
+      OPS_SIGNALS_MCP_TOKEN: ${OPS_SIGNALS_MCP_TOKEN:-}
+      OPS_SIGNALS_MCP_WRITE_TOKEN: ${OPS_SIGNALS_MCP_WRITE_TOKEN:-}
+      OPS_SIGNALS_OAUTH_SIGNING_KEY: ${OPS_SIGNALS_OAUTH_SIGNING_KEY:-}
+      OPS_SIGNALS_AGENT_REGISTRATION: ${OPS_SIGNALS_AGENT_REGISTRATION:-}
+      OPS_SIGNALS_AGENT_MAX_SCOPES: ${OPS_SIGNALS_AGENT_MAX_SCOPES:-}
+      OPS_SIGNALS_AGENT_TOKEN_MINUTES: ${OPS_SIGNALS_AGENT_TOKEN_MINUTES:-}
+      OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR: ${OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR:-}
       # Web UI sign-in (docs/web-ui-sign-in.md), off unless set: oidc signs people in with your
       # company's identity provider; proxy-headers trusts your sign-in proxy.
       OPS_SIGNALS_AUTH_MODE: ${OPS_SIGNALS_AUTH_MODE:-none}

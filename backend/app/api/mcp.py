@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,7 +9,11 @@ from sqlalchemy.orm import Session
 
 from backend.app.api.cases import _to_case_out
 from backend.app.api.errors import memory_error, memory_not_ready
+from backend.app.api.memory import get_memory_config, get_memory_indexer
 from backend.app.api.findings import _to_finding_out
+from backend.app.config import MemoryConfig
+from backend.app.identity import Actor, current_actor
+from backend.app.memory.indexer import CaseMemoryIndexer
 from backend.app.assistant.schemas import AssistantChatRequest
 from backend.app.metric_analyzer_recommendations.api import _analyzer_config
 from backend.app.metric_analyzer_recommendations.schemas import (
@@ -21,7 +24,7 @@ from backend.app.metric_analyzer_recommendations.schemas import (
 )
 from backend.app.metric_analyzer_recommendations.service import MetricAnalyzerRecommendationService
 from backend.app.memory.schemas import MemoryChatRequest
-from backend.app.memory.chat_answer import chat_answer_lines
+from backend.app.memory.chat_answer import memory_chat_response
 from backend.app.memory.similarity_service import match_strength
 from backend.app.models.db import get_db
 from backend.app.models.entities import FindingEntity, OperationalCaseEntity, NormalizedPoint
@@ -552,7 +555,7 @@ def assistant_knowledge_status() -> dict[str, Any]:
     bootstrap = assistant_module._services["knowledge_bootstrap"]
     if not bootstrap:
         raise HTTPException(status_code=503, detail="Assistant knowledge bootstrap is not initialized")
-    return bootstrap.get_status().model_dump()
+    return asdict(bootstrap.get_status())
 
 
 @router.post("/memory/chat")
@@ -568,7 +571,7 @@ def memory_chat(payload: MemoryChatRequest, db: Session = Depends(get_db)) -> An
 def _memory_chat(payload: MemoryChatRequest, db: Session) -> Any:
     from backend.app.api import memory as memory_module
     from backend.app.memory.document_builder import CaseDocumentBuilder
-    from backend.app.memory.schemas import MemoryChatResponse, MemoryChatSource
+    from backend.app.memory.schemas import MemoryChatSource
     from backend.app.models.entities import OperationalCaseEntity
 
     config = memory_module._services["config"]
@@ -643,29 +646,7 @@ def _memory_chat(payload: MemoryChatRequest, db: Session) -> Any:
             )
         )
 
-    answer_lines = chat_answer_lines(sources)
-
-    suggested_questions = [
-        "Have we seen this before?",
-        "What changed in the most similar case?",
-        "Show the RCA for the closest match.",
-    ]
-    if current_case:
-        suggested_questions.insert(0, "What changed compared with this case?")
-
-    limitations = [
-        "Answers are grounded in retrieved case memory, not direct root-cause proof.",
-        "Chat does not change systems or perform remediation.",
-        "Results depend on the quality of indexed case summaries and metadata.",
-    ]
-
-    return MemoryChatResponse(
-        conversation_id=payload.conversation_id or uuid4(),
-        answer="\n".join(answer_lines),
-        limitations=limitations,
-        suggested_questions=suggested_questions[:4],
-        sources=sources,
-    )
+    return memory_chat_response(sources, payload.conversation_id, about_a_case=current_case is not None)
 
 
 @router.post("/assistant/chat")
@@ -678,11 +659,19 @@ def assistant_chat(payload: AssistantChatRequest, db: Session = Depends(get_db))
     return assistant.chat(payload, db)
 
 
+# The case routes pass on what FastAPI injects into the endpoints they call: called directly, those get
+# their Depends(...) defaults, and reading config.enabled on one failed (500).
 @router.post("/cases/findings/{finding_id}/create")
-def create_case_from_finding(finding_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_case_from_finding(
+    finding_id: int,
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+    actor: Actor | None = Depends(current_actor),
+) -> Any:
     from backend.app.api.cases import create_case_from_finding as create_case
 
-    return create_case(finding_id, db)
+    return create_case(finding_id, db, indexer=indexer, config=config, actor=actor)
 
 
 @router.post("/cases/{case_id}/memory/index")
@@ -710,19 +699,32 @@ def update_investigation(case_id: int, payload: dict[str, Any], db: Session = De
 
 
 @router.patch("/cases/{case_id}/rca")
-def update_rca(case_id: int, payload: dict[str, Any], db: Session = Depends(get_db)) -> Any:
+def update_rca(
+    case_id: int,
+    payload: dict[str, Any],
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+) -> Any:
     from backend.app.api.cases import update_root_cause_analysis as update_case_rca
     from backend.app.models.api_schema import RCAUpdateRequest
 
-    return update_case_rca(case_id, RCAUpdateRequest(**payload), db)
+    return update_case_rca(case_id, RCAUpdateRequest(**payload), db, indexer=indexer, config=config)
 
 
 @router.patch("/cases/{case_id}/resolution")
-def update_resolution(case_id: int, payload: dict[str, Any], db: Session = Depends(get_db)) -> Any:
+def update_resolution(
+    case_id: int,
+    payload: dict[str, Any],
+    db: Session = Depends(get_db),
+    indexer: CaseMemoryIndexer | None = Depends(get_memory_indexer),
+    config: MemoryConfig | None = Depends(get_memory_config),
+    actor: Actor | None = Depends(current_actor),
+) -> Any:
     from backend.app.api.cases import update_resolution as update_case_resolution
     from backend.app.models.api_schema import ResolutionUpdateRequest
 
-    return update_case_resolution(case_id, ResolutionUpdateRequest(**payload), db)
+    return update_case_resolution(case_id, ResolutionUpdateRequest(**payload), db, indexer=indexer, config=config, actor=actor)
 
 
 @router.post("/metric-analyzer-recommendations/evaluate")

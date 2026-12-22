@@ -957,3 +957,43 @@ class SlackNotificationEntity(Base):
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentClientEntity(Base):
+    """An agent that registered itself over OAuth (POST /oauth/register, docs/agent-sign-in.md).
+    Secrets are kept only as SHA-256 hashes: the client secret and the registration access token are
+    random 256-bit values shown once, so a plain hash is enough to check them."""
+
+    __tablename__ = "agent_clients"
+
+    client_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    client_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    owner: Mapped[str] = mapped_column(String(100), nullable=False)
+    contacts: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    software_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    software_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Space-separated scopes: what it holds now, and what still waits for an Admin.
+    scope: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    pending_scope: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(32), nullable=False)
+    jwks: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    jwks_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    registration_token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # active, or removed (by the agent itself or an Admin); removed clients stay for the audit trail.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    last_token_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentAssertionUseEntity(Base):
+    """A client_assertion already used at POST /oauth/token, kept until it expires so it can't be
+    sent again (RFC 7523 replay check)."""
+
+    __tablename__ = "agent_assertion_uses"
+    __table_args__ = (Index("idx_agent_assertion_uses_expires", "expires_at"),)
+
+    client_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    jti: Mapped[str] = mapped_column(String(200), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

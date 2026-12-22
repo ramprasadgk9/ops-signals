@@ -16,6 +16,8 @@ vi.mock('../api/queries', () => ({
     caseImports: vi.fn(async () => []),
     aiStatus: vi.fn(async () => ({ enabled: false, provider: 'ollama', model: null, endpoint: null, api_key_set: null, active: false, issue: null })),
     testAiConnection: vi.fn(),
+    agentStatus: vi.fn(async () => ({ mcp_path: '/mcp', public_url: null, tokens: { mcp_read: false, mcp_write: false, api: false }, open_without_token: true, tools: [] })),
+    tryAgentCall: vi.fn(),
   },
 }));
 

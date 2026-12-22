@@ -203,3 +203,11 @@ def test_ticketing_worker_can_be_disabled_and_ingress_hosts_fallback():
     assert env_map["OPS_SIGNALS_ALERT_NOTIFY_ON_RESOLVE"]["value"] == "false"
     assert env_map["OPS_SIGNALS_UI_BASE_URL"]["value"] == "http://ops.example.com"
 
+
+
+def test_ingress_sends_remote_mcp_to_the_backend():
+    manifests = run_helm_template("ops-signals", values={"ingress": {"enabled": True, "host": "signals.internal"}})
+    ingress = next(m for m in manifests if m["kind"] == "Ingress")
+    paths = {p["path"]: p for p in ingress["spec"]["rules"][0]["http"]["paths"]}
+    assert paths["/mcp"]["pathType"] == "Exact"
+    assert paths["/mcp"]["backend"]["service"]["name"] == "ops-signals-backend"

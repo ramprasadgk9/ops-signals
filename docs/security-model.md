@@ -46,6 +46,15 @@ After that, every request needs `Authorization: Bearer <token>`, except:
   Each one checks its own token (`OPS_SIGNALS_ALERT_RECEIVER_TOKEN` or `OPS_SIGNALS_EVENTS_TOKEN`)
   if you set one. Otherwise it uses the API token, so setting only `OPS_SIGNALS_API_TOKEN` never
   leaves a receiver open. See [alert-enrichment.md](alert-enrichment.md).
+- Remote MCP: `/mcp`. It checks its own tokens (`OPS_SIGNALS_MCP_TOKEN` for the read-only tools,
+  `OPS_SIGNALS_MCP_WRITE_TOKEN` or the API token for every tool), and its write tools always need
+  one. The same tokens also open the tool routes under `/api/mcp/`: the read-only token their `GET`
+  routes, the write token all of them. See [mcp-server.md](mcp-server.md#connect-a-remote-agent-over-http).
+- Agent sign-in: `GET /mcp/server-card`, the OAuth files under `/.well-known/`, `POST /oauth/register`,
+  `GET` and `DELETE /oauth/register/{client_id}` and `POST /oauth/token`. They return no secrets and
+  check their own credentials (a registration access token, a signed JWT or a client secret). Access
+  tokens from `/oauth/token` open only `/mcp`, `/api/mcp/` and `/api/agents/worker`, each tool to its
+  scope. See [agent-sign-in.md](agent-sign-in.md).
 - External ticketing webhooks: `POST /api/integrations/ticketing/{provider}/webhook`.
   External SaaS providers (e.g. Jira Cloud) cannot provide internal Ops Signals Bearer tokens.
   Instead, incoming webhook requests are authenticated cryptographically via HMAC-SHA256 signature
