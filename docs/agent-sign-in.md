@@ -68,6 +68,29 @@ whose token expired gets a `401` and signs in again.
 
 Without the key, the server card is still served, and the OAuth addresses answer `404`.
 
+### Try agent sign-in on the demo
+
+To try agent sign-in on the demo, make a key and start the demo with it. The backend reads the key
+only when it starts, so the key comes first:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout \
+  | openssl pkcs8 -topk8 -nocrypt > ops-signals-oauth.pem
+OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)" \
+  docker compose -f docker-compose.demo.yml up
+```
+
+The agent addresses are on the web UI's address, `http://localhost:8080`. To check that sign-in is
+on, register with an empty body:
+
+```bash
+curl -s -X POST http://localhost:8080/oauth/register -H "Content-Type: application/json" -d '{}'
+```
+
+The answer is `400` with "client_name is required"; `404` means the backend has no key. Then follow
+the steps below with `http://localhost:8080` in place of `https://ops.example.com`. Started without
+the key, the demo works as before, with sign-in off.
+
 ## Which scopes an agent can ask for
 
 | Scope | Tools it opens |

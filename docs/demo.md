@@ -287,6 +287,10 @@ DEMO_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/... docker compose -f do
 its own Compose project (`ops-signals-demo`) and doesn't publish Postgres or Qdrant, so it can run
 next to the development stack from `scripts/run_all.sh`, as long as those four ports are free.
 
+**Let agents sign in.** Start the demo with a signing key in `OPS_SIGNALS_OAUTH_SIGNING_KEY`, and
+agents can register and get their own tokens on `http://localhost:8080`. The steps are in
+[agent-sign-in.md](agent-sign-in.md#try-agent-sign-in-on-the-demo).
+
 **Build the images yourself** instead of pulling them:
 
 ```bash
