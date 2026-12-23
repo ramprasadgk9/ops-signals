@@ -10,11 +10,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt pyproject.toml ./
-# CPU-only torch first (sentence-transformers needs it): PyPI's default linux/amd64 wheel bundles
-# several GB of CUDA libraries the backend never uses. requirements.txt then finds torch satisfied.
-RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
-RUN pip install -r requirements.txt
+COPY requirements.txt requirements.lock pyproject.toml ./
+# requirements.lock pins the exact version and checksum of every library (scripts/lock_dependencies.sh),
+# so every build installs the same set. It takes torch from PyTorch's CPU-only index: PyPI's default
+# linux/amd64 wheel bundles several GB of CUDA libraries the backend never uses.
+RUN pip install --require-hashes --no-deps -r requirements.lock
 
 # Bake the operational-memory embedding model (config.yaml memory.embedding.model) into the image,
 # so the first start needs no HuggingFace download.
