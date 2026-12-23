@@ -251,6 +251,7 @@ def test_sign_in_needs_the_api_token(provider, monkeypatch: pytest.MonkeyPatch, 
 
 def test_the_client_secret_never_shows(provider, client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="backend")
     sign_in(client, provider, "ada@example.com")
     sign_in(client, provider, "sam@example.com", "//evil")
     texts = [client.get("/api/me").text, client.get("/api/setup/check").text, client.get("/api/auth/test").text, caplog.text]

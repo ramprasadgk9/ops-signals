@@ -168,6 +168,8 @@ services:
       OPS_SIGNALS_AGENT_MAX_SCOPES: ${OPS_SIGNALS_AGENT_MAX_SCOPES:-}
       OPS_SIGNALS_AGENT_TOKEN_MINUTES: ${OPS_SIGNALS_AGENT_TOKEN_MINUTES:-}
       OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR: ${OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR:-}
+      OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS: ${OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS:-}
+      OPS_SIGNALS_LOG_LEVEL: ${OPS_SIGNALS_LOG_LEVEL:-}
     # So a model server on your machine (e.g. Ollama) is reachable as host.docker.internal on Linux
     # too; Docker Desktop already provides it.
     extra_hosts:

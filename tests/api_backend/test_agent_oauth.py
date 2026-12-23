@@ -293,6 +293,30 @@ def test_operational_status_needs_findings_read_over_mcp_and_rest(client: TestCl
     assert rest_refused.status_code == 403 and "findings:read scope" in rest_refused.json()["detail"]
 
 
+def test_agent_calls_and_refusals_are_logged_with_the_request_id(client: TestClient, tokens, caplog) -> None:
+    agent = Agent()
+    _register(client, agent)
+    token = _access_token(client, agent, scope="findings:read")
+    sent = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {token}"}
+
+    def logged(request_id: str) -> list[str]:
+        return [record.getMessage() for record in caplog.records if f"(request {request_id})" in record.getMessage()]
+
+    with caplog.at_level(logging.INFO):
+        called = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "operational_status", "arguments": {}}},
+                             headers={**sent, "X-Request-ID": "mcp-call-1"})
+        refused = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "update_rca", "arguments": {}}},
+                              headers={**sent, "X-Request-ID": "mcp-refused-1"})
+        rest = client.get("/api/mcp/overview/summary", headers={**sent, "X-Request-ID": "rest-call-1"})
+        rest_refused = client.get("/api/mcp/cases", headers={**sent, "X-Request-ID": "rest-refused-1"})
+
+    assert called.headers["X-Request-ID"] == "mcp-call-1" and "called operational_status over MCP" in logged("mcp-call-1")[0]
+    assert refused.headers["X-Request-ID"] == "mcp-refused-1" and "was refused update_rca over MCP" in logged("mcp-refused-1")[0]
+    assert rest.status_code == 200 and "called GET '/api/mcp/overview/summary'" in logged("rest-call-1")[0]
+    assert rest_refused.status_code == 403 and "was refused GET '/api/mcp/cases'" in logged("rest-refused-1")[0]
+    assert all(agent.client_id in line for line in logged("mcp-call-1") + logged("rest-refused-1"))
+
+
 @pytest.mark.parametrize(
     ("assertion_changes", "says"),
     [

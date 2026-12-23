@@ -133,7 +133,8 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
             window = arguments.get("window") or "24h"
             if window not in OPERATIONAL_STATUS_WINDOWS:
                 raise ValueError(f"window must be one of {', '.join(OPERATIONAL_STATUS_WINDOWS)}, got {window!r}")
-            return get_overview_summary(window=window, db=db).model_dump()
+            # mode="json": the times in the same ISO 8601 form as over REST (docs/agent-contract.md).
+            return get_overview_summary(window=window, db=db).model_dump(mode="json")
         if name == "services":
             rows = db.execute(select(distinct(NormalizedPoint.service))).all()
             return [row[0] for row in rows if row[0]]

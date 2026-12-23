@@ -101,7 +101,10 @@ from backend.app.demo import refuse_in_demo
 from backend.app.api.demo import router as demo_router
 from backend.app.api.demo import samples_router
 from backend.app.oidc import setup_problem as oidc_setup_problem
+from backend.app.log_setup import configure_logging
+from backend.app.request_id import RequestIdMiddleware
 from backend.app.security import require_api_token
+from backend.app.tool_time_limit import ToolTimeLimitMiddleware
 from backend.app.storage.bootstrap import seed_reference_data
 from intelligence.storage.postgres_store import register_findings_hook
 
@@ -482,6 +485,9 @@ def create_app(database_url: str | None = None) -> FastAPI:
     )
     app.add_exception_handler(Exception, unhandled_error)
 
+    # Inside out: the tool time limit (docs/agent-contract.md), CORS, then the request ID, outermost
+    # so every answer carries it.
+    app.add_middleware(ToolTimeLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=security.cors_origins,
@@ -489,6 +495,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(RequestIdMiddleware)
 
     # Register routers
     app.include_router(services_router)
@@ -547,4 +554,5 @@ def create_app(database_url: str | None = None) -> FastAPI:
     return app
 
 
+configure_logging()
 app = create_app()

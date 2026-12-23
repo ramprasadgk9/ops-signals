@@ -202,7 +202,7 @@ def test_a_failing_tool_says_what_was_wrong_without_internals(client: TestClient
     failed = _call(client, "health", {})["result"]
     assert failed["isError"] is True
     assert "10.0.0.12" not in failed["content"][0]["text"]
-    assert "backend log" in failed["content"][0]["text"]
+    assert "Details are in the server log (error " in failed["content"][0]["text"]
 
 
 def test_unknown_tools_and_bad_params_are_protocol_errors(client: TestClient) -> None:

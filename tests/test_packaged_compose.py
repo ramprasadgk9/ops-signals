@@ -63,6 +63,8 @@ AGENT_SETTINGS = [
     "OPS_SIGNALS_AGENT_MAX_SCOPES",
     "OPS_SIGNALS_AGENT_TOKEN_MINUTES",
     "OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR",
+    "OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS",
+    "OPS_SIGNALS_LOG_LEVEL",
 ]
 
 
@@ -74,8 +76,10 @@ def test_agent_settings_reach_the_backend_from_dot_env():
 
 def test_blank_agent_settings_change_nothing(monkeypatch):
     from backend.app.config import AgentOAuthConfig, get_agent_oauth_config, get_security_config
+    from backend.app.tool_time_limit import DEFAULT_SECONDS, time_limit_seconds
 
     for name in AGENT_SETTINGS:
         monkeypatch.setenv(name, "")
     assert get_agent_oauth_config() == AgentOAuthConfig()
     assert (get_security_config().mcp_token, get_security_config().mcp_write_token) == (None, None)
+    assert time_limit_seconds() == DEFAULT_SECONDS

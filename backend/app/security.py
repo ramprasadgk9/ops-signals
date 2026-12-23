@@ -14,6 +14,7 @@ from backend.app import agent_oauth, oidc
 from backend.app.agent_scopes import AgentAccess
 from backend.app.alerts.auth import check_bearer_token
 from backend.app.config import SecurityConfig, get_auth_config, get_security_config
+from backend.app.request_id import current_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,8 @@ def require_api_token(
             refusal = rest_refusal(access, request.method, request.url.path)
             if access.client_id:
                 (logger.info if refusal is None else logger.warning)(
-                    "Agent %s (%r) %s %s %r", access.client_id, access.client_name, "called" if refusal is None else "was refused", request.method, request.url.path
+                    "Agent %s (%r) %s %s %r (request %s)", access.client_id, access.client_name, "called" if refusal is None else "was refused",
+                    request.method, request.url.path, current_request_id(),
                 )
             if refusal is None:
                 return

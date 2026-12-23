@@ -29,11 +29,14 @@ from pydantic import ValidationError
 from backend.app import mcp_server
 from backend.app.api.mcp import list_tools
 from backend.app import agent_oauth
+from backend.app.api.errors import internal_error
 from backend.app.agent_scopes import AgentAccess, Level
 from backend.app.config import SecurityConfig, get_auth_config, get_security_config, get_settings
 from backend.app.identity import current_actor
+from backend.app.request_id import current_request_id
 from backend.app.roles import RANKS
 from backend.app.security import MCP_PATH, mcp_token_access, site_origins
+from backend.app.tool_time_limit import ToolTimedOut, run_tool
 
 logger = logging.getLogger(__name__)
 
@@ -132,10 +135,12 @@ def _tool_failure(exc: Exception, name: str) -> str:
         return "Invalid arguments: " + "; ".join(f"{'.'.join(str(part) for part in err['loc'])}: {err['msg']}" for err in exc.errors())
     if isinstance(exc, HTTPException):
         return str(exc.detail)
+    if isinstance(exc, ToolTimedOut):
+        return str(exc)
     if isinstance(exc, (ValueError, TypeError)):
         return str(exc)
-    logger.exception("MCP tool %s failed", name)
-    return f"The {name} tool failed on the server. The Ops Signals backend log has the details."
+    # Logged with an error id and the request ID; the database being down or too slow says so.
+    return str(internal_error(f"The {name} tool failed on the server", exc).detail)
 
 
 def _call(params: dict[str, Any], access: Access, request_id: Any) -> dict[str, Any]:
@@ -147,13 +152,13 @@ def _call(params: dict[str, Any], access: Access, request_id: Any) -> dict[str, 
         return _error(request_id, _INVALID_PARAMS, f"Unknown tool: {name}")
     if not access.allows(name):
         if access.client_id:
-            logger.warning("Agent %s (%r) was refused %s over MCP", access.client_id, access.client_name, name)
+            logger.warning("Agent %s (%r) was refused %s over MCP (request %s)", access.client_id, access.client_name, name, current_request_id())
         return _error(request_id, _INVALID_PARAMS, access.refusal(name))
     if access.client_id:
-        logger.info("Agent %s (%r) called %s over MCP", access.client_id, access.client_name, name)
+        logger.info("Agent %s (%r) called %s over MCP (request %s)", access.client_id, access.client_name, name, current_request_id())
     try:
         mcp_server.bind_backend_runtime()
-        result = mcp_server._call_tool(name, arguments)
+        result = run_tool(name, lambda: mcp_server._call_tool(name, arguments))
     except Exception as exc:
         return _ok(request_id, {"content": [{"type": "text", "text": _tool_failure(exc, name)}], "isError": True})
     text = json.dumps(result, default=mcp_server._json_default)

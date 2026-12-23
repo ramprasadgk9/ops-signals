@@ -54,6 +54,8 @@ services:
       OPS_SIGNALS_AGENT_MAX_SCOPES: ${OPS_SIGNALS_AGENT_MAX_SCOPES:-}
       OPS_SIGNALS_AGENT_TOKEN_MINUTES: ${OPS_SIGNALS_AGENT_TOKEN_MINUTES:-}
       OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR: ${OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR:-}
+      OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS: ${OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS:-}
+      OPS_SIGNALS_LOG_LEVEL: ${OPS_SIGNALS_LOG_LEVEL:-}
       # Web UI sign-in (docs/web-ui-sign-in.md), off unless set: oidc signs people in with your
       # company's identity provider; proxy-headers trusts your sign-in proxy.
       OPS_SIGNALS_AUTH_MODE: ${OPS_SIGNALS_AUTH_MODE:-none}
