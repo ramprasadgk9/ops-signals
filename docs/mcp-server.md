@@ -32,7 +32,9 @@ by category. `window` is `6h`, `24h` (the default) or `7d`; any other value is r
 error naming the allowed ones.
 
 Over HTTP, an agent calls it at `/mcp` or over REST at `GET /api/mcp/overview/summary?window=24h`.
-Its token needs the `findings:read` scope ([agent sign-in](agent-sign-in.md)).
+Its token needs the `findings:read` scope ([agent sign-in](agent-sign-in.md)). Every field of the
+answer, the request ID, the time limit and each error are in the
+[agent contract](agent-contract.md), version 1.
 
 The tool list comes from `backend/app/api/mcp.py`; the read-only set is `_READ_ONLY_TOOLS` there.
 
