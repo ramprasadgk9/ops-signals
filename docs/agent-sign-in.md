@@ -5,6 +5,9 @@ themselves. They read the server card, register as an OAuth client, and get 1-ho
 `/mcp` and the tool routes under `/api/mcp/`. No one has to copy a token by hand for each agent, and
 each agent has its own name, scopes and log lines and can be removed on its own.
 
+Once signed in, what an agent sends to `operational_status`, what it gets back, the request ID, the
+time limit and every error are in the [agent contract](agent-contract.md).
+
 It uses published standards, so an agent that speaks them needs no Ops Signals-specific code:
 
 | Step | Call | Standard |
@@ -61,6 +64,8 @@ Tokens name that address, and a token is accepted only at the address it was iss
 | `OPS_SIGNALS_AGENT_MAX_SCOPES` | every scope | Comma-separated cap on what any agent can hold, for example `findings:read,cases:read`. Lowering it also limits agents already registered; raising it gives back what they were granted |
 | `OPS_SIGNALS_AGENT_TOKEN_MINUTES` | `60` | How long an access token lasts (5 to 1440) |
 | `OPS_SIGNALS_AGENT_REGISTRATIONS_PER_HOUR` | `20` | How many new agents can register in an hour, for the whole install. More get `429`; agents already registered are not affected |
+| `OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS` | `30` | How long a read tool call can take before the agent gets a timeout error; `0` turns it off ([agent contract](agent-contract.md#how-long-a-call-can-take)) |
+| `OPS_SIGNALS_LOG_LEVEL` | `INFO` | How much the backend logs: `DEBUG`, `INFO`, `WARNING` or `ERROR`. Each agent call is an INFO line with its request ID |
 | `OPS_SIGNALS_AGENT_ALLOW_PRIVATE_JWKS_URI` | `false` | Lets a `jwks_uri` be `http` or on a private address; for local testing only |
 
 With the key set, `/mcp` always needs a valid token, also when no MCP or API token is set: an agent
