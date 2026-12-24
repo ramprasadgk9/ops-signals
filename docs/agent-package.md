@@ -54,7 +54,7 @@ no host ports.
 
 ## How do I start it?
 
-From the repository folder, at the release's tag (`git checkout v0.7.0`), make a signing key once,
+From the repository folder, at the release's tag (`git checkout v0.7.1`), make a signing key once,
 then start the stack with it:
 
 ```bash
@@ -63,7 +63,7 @@ openssl ecparam -name prime256v1 -genkey -noout \
 ```
 
 ```bash
-OPS_SIGNALS_VERSION=0.7.0 \
+OPS_SIGNALS_VERSION=0.7.1 \
   OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)" \
   docker compose -f docker-compose.demo.yml up
 ```
