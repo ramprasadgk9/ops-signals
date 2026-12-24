@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 - 2026-12-24
+
+Includes Grafana plugin 1.0.41.
+
+- **The Grafana plugin passes Grafana's security scan again.** The scan flagged newly reported
+  problems in build and test tools (cross-spawn, parse5, ws, websocket-driver), which stopped the
+  0.7.0 plugin zip. They are updated, so 0.7.1 ships the plugin zip again. None of them ships in the
+  plugin, and the plugin looks and works the same as 1.0.40.
+
 ## 0.7.0 - 2026-12-23
 
 Includes Grafana plugin 1.0.40 (unchanged).
