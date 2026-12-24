@@ -4,6 +4,12 @@ Changes to the Ops Signals Grafana plugin. The plugin has its own version (1.0.x
 release names the plugin version it ships. The full project changelog is
 [CHANGELOG.md](https://github.com/ramprasadgk9/ops-signals/blob/main/CHANGELOG.md).
 
+## 1.0.41 - 2026-12-24 (Ops Signals 0.7.1)
+
+- **Passes Grafana's security scan again.** Updated build and test tools that had newly reported
+  security problems (cross-spawn, parse5, websocket-driver, and jsdom, which drops ws). None of them
+  ships in the plugin, and nothing changes in how the plugin looks or works.
+
 ## 1.0.40 - 2026-11-23 (Ops Signals 0.6.6)
 
 - **Open Case** instead of Create Case when the finding's problem already has a case. Viewers can
