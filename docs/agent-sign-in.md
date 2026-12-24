@@ -6,7 +6,8 @@ themselves. They read the server card, register as an OAuth client, and get 1-ho
 each agent has its own name, scopes and log lines and can be removed on its own.
 
 Once signed in, what an agent sends to `operational_status`, what it gets back, the request ID, the
-time limit and every error are in the [agent contract](agent-contract.md).
+time limit and every error are in the [agent contract](agent-contract.md). Running it as a package
+for another agent, from start to tests, is in [agent package](agent-package.md).
 
 It uses published standards, so an agent that speaks them needs no Ops Signals-specific code:
 

@@ -84,6 +84,8 @@ How the pieces fit together, what talks to what, and why the two storage layers 
   register themselves at `/oauth/register` and get 1-hour access tokens with scopes.
 - [`agent-contract.md`](agent-contract.md) - the contract for `operational_status`, version 1: what
   an agent sends and gets back, the request ID, the time limit, every error and the limits.
+- [`agent-package.md`](agent-package.md) - run Ops Signals as an agent package: the version,
+  what it needs, how to start it, the readiness checks, the demo data, the tests and its limits.
 - [`mcp-server.md`](mcp-server.md) - the MCP server over stdio and over HTTP (`/mcp`, for remote
   agents with a bearer token): read-only and write modes, the tools each exposes, testing it, and
   client configuration.

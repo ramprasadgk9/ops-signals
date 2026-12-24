@@ -59,6 +59,11 @@ Three things that catch newcomers (the full list is in [`AGENTS.md`](AGENTS.md#t
   own HTTP service, see [`docs/http-analyzer-contract.md`](docs/http-analyzer-contract.md).
 - **Add a benchmark scenario** when your change affects analyzer routing, detection accuracy or
   Behavior Intelligence. See [`benchmark/CONTRIBUTING.md`](benchmark/CONTRIBUTING.md).
+- **Add or update a Python library.** Change `requirements.txt` (and `pyproject.toml` for a library
+  the backend needs at run time), then run `scripts/lock_dependencies.sh` to refresh
+  `requirements.lock`. The images and CI install only from the lock, with exact versions and
+  checksums, so every build gets the same libraries. The script needs
+  [uv](https://docs.astral.sh/uv/). Commit the lock with your change.
 - **Improve the docs.** Ask Ops Signals answers from every doc, so open each section with its
   answer in the words people would ask it
   ([Writing docs the assistant can answer from](docs/ask-ops-signals-assistant.md#writing-docs-the-assistant-can-answer-from)).
