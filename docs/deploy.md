@@ -85,11 +85,11 @@ Grafana (13.1 or later). You need a Prometheus datasource in that Grafana.
 
 1. **Download the plugin zip** from the project's
    [Releases](https://github.com/ramprasadgk9/ops-signals/releases): each release has
-   `breezypoppy3596-opssignals-app-<plugin version>.zip` and its `.sha1`. For Ops Signals 0.6.6 that
+   `breezypoppy3596-opssignals-app-<plugin version>.zip` and its `.sha1`. For Ops Signals 0.7.0 that
    is plugin 1.0.40:
 
    ```bash
-   curl -fLO https://github.com/ramprasadgk9/ops-signals/releases/download/v0.6.6/breezypoppy3596-opssignals-app-1.0.40.zip
+   curl -fLO https://github.com/ramprasadgk9/ops-signals/releases/download/v0.7.0/breezypoppy3596-opssignals-app-1.0.40.zip
    ```
 
    To build it from a checkout instead (needs Node.js 24+), run

@@ -214,7 +214,7 @@ Authorization: Bearer <access_token>
 {
   "name": "Ops Signals",
   "worker_type": "AI_AGENT",
-  "version": "0.6.6",
+  "version": "0.7.0",
   "capabilities": ["findings:read", "cases:read"],
   "capability_details": [{"scope": "findings:read", "description": "...", "tools": ["health", "services", "..."]}],
   "endpoints": {"mcp": "https://ops.example.com/mcp", "rest": "https://ops.example.com/api/mcp", "token": "https://ops.example.com/oauth/token"},
