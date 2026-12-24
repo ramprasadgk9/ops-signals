@@ -1,7 +1,7 @@
 {
   "name": "ops-signals-frontend",
   "private": true,
-  "version": "1.0.40",
+  "version": "1.0.41",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -53,7 +53,7 @@
     "fork-ts-checker-webpack-plugin": "^9.2.0",
     "imports-loader": "^5.0.0",
     "js-yaml": "^4.1.0",
-    "jsdom": "^25.0.1",
+    "jsdom": "^29.1.1",
     "pg": "^8.13.1",
     "replace-in-file-webpack-plugin": "^1.0.6",
     "style-loader": "^4.0.0",
