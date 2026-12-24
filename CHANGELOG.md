@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.0 - 2026-12-23
+
+Includes Grafana plugin 1.0.40 (unchanged).
+
+**Agents**
+
+- **Remote agents over MCP.** Agents connect to `/mcp` on the backend or the web UI's address with
+  a bearer token, instead of running the MCP server on the same machine. The same tools are on REST
+  under `/api/mcp/`. See [MCP server](docs/mcp-server.md).
+- **Agents sign in by themselves.** With `OPS_SIGNALS_OAUTH_SIGNING_KEY` set, an agent reads the
+  server card, registers as an OAuth client and gets 1-hour tokens with only the scopes it asked
+  for. Read scopes are granted at once; the rest waits for an Admin. Agents can leave on their own,
+  and their tokens stop working at once. Limits: 20 new registrations an hour, a scope cap for every
+  agent (`OPS_SIGNALS_AGENT_MAX_SCOPES`). See [agent sign-in](docs/agent-sign-in.md).
+- **`operational_status` tool:** the counts behind the Overview page (active findings, those that
+  need attention, open cases, services affected, a severity trend) over 6h, 24h or 7d, for any agent
+  with `findings:read`. Its answer is fixed as contract version 1 in
+  [agent contract](docs/agent-contract.md).
+- **Request ID.** Send `X-Request-ID` and every answer, errors included, carries it back. It's also
+  in the backend's log lines, so a caller's records link to Ops Signals' logs.
+- **Time limit on tool calls**, 30 seconds by default (`OPS_SIGNALS_TOOL_TIME_LIMIT_SECONDS`). A
+  slow database answers `504`, a database that's down `503`; neither is ever reported as success.
+- **Try it** on the Integrations page calls a tool over MCP and REST from the browser, and the
+  Agents card shows when agent sign-in is on.
+- **[Agent package](docs/agent-package.md):** one page on running Ops Signals for another agent:
+  what to start, how to tell it's ready, the demo data, the tests and the limits.
+
+**Fixes**
+
+- `assistant_knowledge_status` works over MCP and REST, and `memory_chat` returns the real answer.
+- The backend now writes its INFO log lines (`OPS_SIGNALS_LOG_LEVEL`). Before, only warnings and
+  errors reached the log.
+- `operational_status` over MCP returns times in the same ISO form as REST.
+- Docker Compose (demo and packaged) passes the MCP token and the agent settings to the backend.
+- `pip install` of the package now brings `httpx` and `PyJWT`, which web UI and agent sign-in need.
+
+**Build**
+
+- **Locked libraries.** The images and CI install from `requirements.lock`: the exact version and
+  checksum of all 99 libraries. Every build of a release now gets the same libraries; before, each
+  build took whatever was newest that day. `scripts/lock_dependencies.sh` refreshes it.
+
 ## 0.6.6 - 2026-11-23
 
 Includes Grafana plugin 1.0.40.

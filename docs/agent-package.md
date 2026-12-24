@@ -24,7 +24,12 @@ always from the latest data.
 
 ## Which version should I run?
 
-Run a commit or release tag on `main`, and record it with your results:
+Run release 0.7.0 or later: it's the first release with agent sign-in, the request ID, the time
+limit and the locked libraries. Start it with `OPS_SIGNALS_VERSION` set, as below, so the demo uses
+exactly that release's published images, and record the version with your results.
+
+To run a newer commit on `main` instead, build the images from the source with `--build` in place
+of `OPS_SIGNALS_VERSION`, and record the commit:
 
 ```bash
 git rev-parse HEAD
@@ -34,9 +39,6 @@ Every build of the same commit installs the same libraries: the images install o
 `requirements.lock`, with `pip install --require-hashes`, so a library can't change between two
 builds. To change a library, refresh the lock with `scripts/lock_dependencies.sh` and run the tests
 ([Contributing](../CONTRIBUTING.md#common-kinds-of-contribution)).
-
-The published images don't include agent sign-in until the next release, so build them from the
-source with `--build`, as below.
 
 ## What do I need to run it?
 
@@ -52,7 +54,8 @@ no host ports.
 
 ## How do I start it?
 
-From the repository folder, make a signing key once, then start the stack with it:
+From the repository folder, at the release's tag (`git checkout v0.7.0`), make a signing key once,
+then start the stack with it:
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout \
@@ -60,9 +63,13 @@ openssl ecparam -name prime256v1 -genkey -noout \
 ```
 
 ```bash
-OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)" \
-  docker compose -f docker-compose.demo.yml up --build
+OPS_SIGNALS_VERSION=0.7.0 \
+  OPS_SIGNALS_OAUTH_SIGNING_KEY="$(cat ops-signals-oauth.pem)" \
+  docker compose -f docker-compose.demo.yml up
 ```
+
+Without `OPS_SIGNALS_VERSION`, the demo uses whatever `latest` image Docker already has, which can
+be an older release.
 
 The key turns agent sign-in on and signs the tokens. Keep it out of version control
 (`.gitignore` already covers `*.pem`). To limit every agent to reading, add
@@ -151,5 +158,4 @@ The whole backend suite runs with `pytest -q --ignore=tests/scenarios`.
 - Tokens are not limited to one task or one service: a token can do everything its scopes allow,
   until it expires.
 - It doesn't send events to agents. Agents ask when they need an answer.
-- The published images don't include agent sign-in yet. Build from the source until the next
-  release.
+- Releases before 0.7.0 don't include agent sign-in.
