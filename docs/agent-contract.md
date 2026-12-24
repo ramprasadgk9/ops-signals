@@ -6,7 +6,8 @@ what it gets back, and every error it can get. It covers one tool, `operational_
 that would break it get a new version.
 
 How an agent registers and gets a token is in [agent sign-in](agent-sign-in.md); the other tools are
-in [MCP server](mcp-server.md).
+in [MCP server](mcp-server.md). How to run the whole package, check it's ready and test it is in
+[agent package](agent-package.md).
 
 ## What is the operational status tool?
 
