@@ -82,6 +82,16 @@ def normalize_timeseries(dataframe: pd.DataFrame, config: InputConfig) -> pd.Dat
     auto_interval = requested_interval.lower() in {"", AUTO_INTERVAL}
     resolved_intervals: list[str] = []
 
+    duplicate_counts = working.groupby([*group_columns, "timestamp"], dropna=False).size()
+    duplicate_timestamps = int((duplicate_counts > 1).sum())
+    if duplicate_timestamps:
+        duplicate_rows = int((duplicate_counts - 1).clip(lower=0).sum())
+        validation_warnings.append(
+            f"CSV contains {duplicate_rows} duplicate timestamp row(s) across "
+            f"{duplicate_timestamps} series timestamp(s); duplicate values were "
+            "merged during resampling."
+        )
+
     normalized_frames: list[pd.DataFrame] = []
     for keys, group in working.groupby(group_columns, dropna=False):
         group = group.sort_values("timestamp")

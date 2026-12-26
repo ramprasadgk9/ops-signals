@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CSV uploads with duplicate timestamps for the same series now surface a validation warning before the duplicate values are merged during resampling.
+
 ## 0.7.1 - 2026-12-24
 
 Includes Grafana plugin 1.0.41.
