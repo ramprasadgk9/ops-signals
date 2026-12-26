@@ -90,6 +90,37 @@ def test_an_undeclared_non_monotonic_series_still_gets_averaged() -> None:
     assert normalized.iloc[0]["value"] == sum(raw_values) / len(raw_values)
 
 
+def test_duplicate_timestamps_warn_before_resampling() -> None:
+    dataframe = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(
+                [
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:01:00Z",
+                ]
+            ),
+            "metric_name": ["cpu_usage"] * 3,
+            "value": [10.0, 20.0, 30.0],
+        }
+    )
+
+    normalized = normalize_timeseries(dataframe, _config(interval="1m"))
+
+    warnings = normalized.attrs.get("validation_warnings", [])
+    assert any("duplicate timestamp" in warning for warning in warnings)
+    assert normalized.iloc[0]["value"] == 15.0
+
+
+def test_distinct_timestamps_do_not_warn_about_duplicates() -> None:
+    dataframe = _minute_series([10.0, 20.0, 30.0], metric_type="gauge")
+
+    normalized = normalize_timeseries(dataframe, _config(interval="1m"))
+
+    warnings = normalized.attrs.get("validation_warnings", [])
+    assert not any("duplicate timestamp" in warning for warning in warnings)
+
+
 def test_an_explicit_gauge_label_wins_even_over_a_monotonic_shape() -> None:
     # A short window of a genuinely-gauge metric can coincidentally look monotonic (e.g. a
     # battery that hasn't started draining yet within the sampled window). An explicit label
